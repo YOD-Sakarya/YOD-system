@@ -3,20 +3,24 @@ import { z } from 'zod';
 import type { AppContext } from '../http/context.js';
 import { fail, id } from '../http/errors.js';
 import { requireDeveloper } from '../http/requireDeveloper.js';
-import { FUND_IDS, roundMoney, type Fund } from '../services/budget.js';
+import { DOLLAR_FUNDS, FUND_IDS, roundMoney, type Fund } from '../services/budget.js';
 import { deleteCloudFiles } from '../services/storage.js';
 
 const deleteCycleSchema = z.object({ confirm: z.string() });
+const openingAmount = z.number().finite().min(-1e9).max(1e9).default(0);
 const newCycleSchema = z.object({
   name: z.string().trim().min(3).max(40),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   // What is left in each budget when the year starts (the developer is reminded of last year's closing balance).
   openings: z.object(
-    Object.fromEntries(FUND_IDS.map(fund => [fund, z.number().finite().min(-1e9).max(1e9).default(0)])) as Record<
-      Fund,
-      z.ZodDefault<z.ZodNumber>
-    >,
+    Object.fromEntries(FUND_IDS.map(fund => [fund, openingAmount])) as Record<Fund, typeof openingAmount>,
   ),
+  // The same in dollars, for the budgets that keep dollars.
+  openingsUsd: z
+    .object(Object.fromEntries(DOLLAR_FUNDS.map(fund => [fund, openingAmount])) as Record<Fund, typeof openingAmount>)
+    .partial()
+    .strict()
+    .default({}),
 });
 
 /**
@@ -58,10 +62,11 @@ export function cycleRoutes({ query, transaction, audit }: AppContext) {
       );
       const newId = created.rows[0].id as number;
       for (const [fund, amount] of Object.entries(body.openings))
-        await client.query('INSERT INTO "BudgetOpening" ("CycleId","Fund","Amount") VALUES ($1,$2,$3)', [
+        await client.query('INSERT INTO "BudgetOpening" ("CycleId","Fund","Amount","AmountUsd") VALUES ($1,$2,$3,$4)', [
           newId,
           fund,
           roundMoney(amount),
+          roundMoney(body.openingsUsd[fund as Fund] ?? 0),
         ]);
       return newId;
     });

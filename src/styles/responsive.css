@@ -682,8 +682,11 @@
   .budget-total {
     padding: 16px;
   }
-  .budget-total dl {
+  .budget-total-currencies {
     margin-inline-start: 0;
+    width: 100%;
+  }
+  .budget-total dl {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;

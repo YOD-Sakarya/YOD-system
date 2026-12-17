@@ -107,7 +107,7 @@ export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
       budgetSummary(query, cycleId),
     ]);
     // The student subscriptions budget is shown here, not on the budget page.
-    const budget = funds.find(item => item.fund === 'subs');
+    const budget = funds.find(item => item.fund === 'subs' && item.currency === 'TRY');
     res.set('Cache-Control', 'no-store').json({ cycleId, isCurrent: cycleId === current, students, payments, budget });
   });
 

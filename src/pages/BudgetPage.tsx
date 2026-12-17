@@ -22,11 +22,16 @@ import { getAuthHeaders, getAuthSettings } from '../lib/auth';
 import {
   canManageBudget,
   combineFunds,
+  CURRENCIES,
+  CURRENCY_IDS,
+  CURRENCY_NAMES,
+  currenciesOf,
   FUND_IDS,
   FUNDS,
   money,
   type BudgetReport,
   type BudgetTransaction,
+  type Currency,
   type Fund,
   type TransactionKind,
 } from '../lib/budget';
@@ -36,7 +41,9 @@ import type { User } from '../types';
 type Props = { user: User; cycleId: number | null; onToast: (message: string) => void };
 
 /**
- * The union's five budgets for the year being browsed, with their combined total (all except صندوق فزعة) on top. On the
+ * The union's five budgets for the year being browsed, with their combined total (all except صندوق فزعة) on top. Lira
+ * and dollars are separate balances: the total shows each on its own row, every budget except student subscriptions
+ * (lira only) has a currency switch, and amounts are never converted. On the
  * student subscriptions tab the financial officer registers a named student's subscription (same form as the
  * subscriptions page) instead of typing a bare amount. The
  * financial officer adds, edits or deletes money (with an optional receipt) and corrects opening balances in the
@@ -46,6 +53,9 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
   const [report, setReport] = useState<BudgetReport | null>(null);
   const [error, setError] = useState('');
   const [fund, setFund] = useState<Fund>('union');
+  const [chosenCurrency, setCurrency] = useState<Currency>('TRY');
+  // Student subscriptions are lira only: switching to that tab shows lira whatever was picked before.
+  const currency: Currency = currenciesOf(fund).includes(chosenCurrency) ? chosenCurrency : 'TRY';
   const [adding, setAdding] = useState<TransactionKind | null>(null);
   const [editing, setEditing] = useState<BudgetTransaction | null>(null);
   const [editingOpening, setEditingOpening] = useState(false);
@@ -109,8 +119,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
     }
   }
 
-  const summary = report?.funds.find(item => item.fund === fund);
-  const total = report ? combineFunds(report.funds) : null;
+  const summary = report?.funds.find(item => item.fund === fund && item.currency === currency);
   async function openSubscription() {
     try {
       setSubscribing(await api<SubscriptionsReport>('/subscriptions'));
@@ -126,7 +135,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
     onToast(message);
     await load();
   }
-  const rows = report?.transactions.filter(item => item.fund === fund) ?? [];
+  const rows = report?.transactions.filter(item => item.fund === fund && item.currency === currency) ?? [];
   // Deleting a line changes the balance: spell out by how much before the financial officer confirms.
   const pending = rows.find(item => item.id === removing);
   const balanceAfter =
@@ -176,7 +185,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
           جارٍ تحميل الميزانية…
         </div>
       )}
-      {report && total && (
+      {report && (
         <>
           <section className="budget-total" aria-label="مجموع الميزانيات">
             <span className="stat-icon blue">
@@ -186,34 +195,47 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
               <strong>مجموع الميزانيات</strong>
               <small>
                 {report.funds
-                  .filter(item => item.fund !== 'faza')
+                  .filter(item => item.fund !== 'faza' && item.currency === 'TRY')
                   .map(item => item.label)
                   .join(' + ')}
                 ، دون صندوق فزعة
               </small>
             </div>
-            <dl>
-              <div>
-                <dt>الرصيد المتبقي</dt>
-                <dd className="money-value">{money(total.balance)}</dd>
-              </div>
-              <div>
-                <dt>الرصيد الافتتاحي</dt>
-                <dd>{money(total.opening)}</dd>
-              </div>
-              <div>
-                <dt>إجمالي الدخل</dt>
-                <dd>{money(total.income)}</dd>
-              </div>
-              <div>
-                <dt>إجمالي المصروف</dt>
-                <dd>{money(total.expense)}</dd>
-              </div>
-            </dl>
+            <div className="budget-total-currencies">
+              {CURRENCY_IDS.map(id => {
+                const total = combineFunds(report.funds, id);
+                return (
+                  <dl key={id} aria-label={`المجموع بال${CURRENCY_NAMES[id]}`}>
+                    <div className="currency-name">
+                      <dt>العملة</dt>
+                      <dd>
+                        {CURRENCY_NAMES[id]} {CURRENCIES[id]}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>الرصيد المتبقي</dt>
+                      <dd className="money-value">{money(total.balance, id)}</dd>
+                    </div>
+                    <div>
+                      <dt>الرصيد الافتتاحي</dt>
+                      <dd>{money(total.opening, id)}</dd>
+                    </div>
+                    <div>
+                      <dt>إجمالي الدخل</dt>
+                      <dd>{money(total.income, id)}</dd>
+                    </div>
+                    <div>
+                      <dt>إجمالي المصروف</dt>
+                      <dd>{money(total.expense, id)}</dd>
+                    </div>
+                  </dl>
+                );
+              })}
+            </div>
           </section>
           <div className="segmented fund-tabs" role="tablist">
             {FUND_IDS.map(id => {
-              const item = report.funds.find(entry => entry.fund === id);
+              const balances = report.funds.filter(entry => entry.fund === id);
               return (
                 <button
                   key={id}
@@ -222,11 +244,28 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                   className={fund === id ? 'active' : ''}
                   onClick={() => setFund(id)}
                 >
-                  {FUNDS[id]} {item && <b>{money(item.balance)}</b>}
+                  {FUNDS[id]}{' '}
+                  {balances.map(item => (
+                    <b key={item.currency}>{money(item.balance, item.currency)}</b>
+                  ))}
                 </button>
               );
             })}
           </div>
+          {currenciesOf(fund).length > 1 && (
+            <div className="segmented currency-tabs" role="group" aria-label="العملة">
+              {currenciesOf(fund).map(id => (
+                <button
+                  key={id}
+                  type="button"
+                  className={currency === id ? 'active' : ''}
+                  onClick={() => setCurrency(id)}
+                >
+                  بال{CURRENCY_NAMES[id]} {CURRENCIES[id]}
+                </button>
+              ))}
+            </div>
+          )}
           {summary && (
             <div className="stats-grid">
               {[
@@ -239,7 +278,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                   <span className={`stat-icon ${tile.className}`}>
                     <tile.icon size={20} />
                   </span>
-                  <span className="stat-value money-value">{money(tile.value)}</span>
+                  <span className="stat-value money-value">{money(tile.value, currency)}</span>
                   <strong>{tile.label}</strong>
                   <small>
                     {FUNDS[fund]}
@@ -259,7 +298,10 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <h2>حركات {FUNDS[fund]}</h2>
+                <h2>
+                  حركات {FUNDS[fund]}
+                  {currenciesOf(fund).length > 1 && ` بال${CURRENCY_NAMES[currency]}`}
+                </h2>
                 <p>من الأحدث إلى الأقدم، مع تاريخ كل حركة.</p>
               </div>
             </div>
@@ -268,9 +310,9 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                 <strong>هل تريد حذف هذه الحركة؟</strong>
                 <p>
                   {pending.kind === 'income'
-                    ? `سيُخصم ${money(pending.amount)} من ${FUNDS[pending.fund]} لأنه دخل مسجَّل (${pending.category}).`
-                    : `سيُعاد ${money(pending.amount)} إلى ${FUNDS[pending.fund]} لأنه مصروف مسجَّل (${pending.category}).`}{' '}
-                  سيتغيّر الرصيد المتبقي من {money(summary.balance)} إلى {money(balanceAfter)}.
+                    ? `سيُخصم ${money(pending.amount, pending.currency)} من ${FUNDS[pending.fund]} لأنه دخل مسجَّل (${pending.category}).`
+                    : `سيُعاد ${money(pending.amount, pending.currency)} إلى ${FUNDS[pending.fund]} لأنه مصروف مسجَّل (${pending.category}).`}{' '}
+                  سيتغيّر الرصيد المتبقي من {money(summary.balance, currency)} إلى {money(balanceAfter, currency)}.
                 </p>
                 <button className="button danger-solid" disabled={busy} onClick={() => void remove(pending)}>
                   نعم، احذف الحركة
@@ -317,7 +359,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                           )}
                         </td>
                         <td dir="ltr">
-                          {item.kind === 'income' ? '+' : '−'} {money(item.amount)}
+                          {item.kind === 'income' ? '+' : '−'} {money(item.amount, item.currency)}
                         </td>
                         <td>
                           {item.description || '—'}
@@ -381,6 +423,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
         <TransactionForm
           fund={fund}
           kind={editing?.kind ?? adding ?? 'income'}
+          currency={currency}
           entry={editing ?? undefined}
           onClose={() => {
             setAdding(null);
@@ -398,7 +441,13 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
         />
       )}
       {editingOpening && summary && (
-        <OpeningForm fund={fund} current={summary.opening} onClose={() => setEditingOpening(false)} onSaved={saved} />
+        <OpeningForm
+          fund={fund}
+          currency={currency}
+          current={summary.opening}
+          onClose={() => setEditingOpening(false)}
+          onSaved={saved}
+        />
       )}
     </>
   );

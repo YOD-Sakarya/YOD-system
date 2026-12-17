@@ -4,9 +4,13 @@ import { Modal } from '../../components/ui/Modal';
 import { api } from '../../lib/api';
 import {
   categoriesFor,
+  CURRENCIES,
+  CURRENCY_IDS,
+  CURRENCY_NAMES,
   MANUAL_FUNDS,
   FUNDS,
   type BudgetTransaction,
+  type Currency,
   type Fund,
   type TransactionKind,
 } from '../../lib/budget';
@@ -14,6 +18,8 @@ import {
 type Props = {
   fund: Fund;
   kind: TransactionKind;
+  /** Currency picked at first (the one being viewed); the financial officer can switch it. */
+  currency?: Currency;
   /** When given, the form corrects this entry instead of adding a new one. */
   entry?: BudgetTransaction;
   onClose: () => void;
@@ -29,8 +35,17 @@ const today = () => {
  * Records money coming in or going out, with its date, category and an optional receipt or document. With an entry it
  * edits that entry: every field can change, the receipt can be replaced or removed.
  */
-export function TransactionForm({ fund: initialFund, kind: initialKind, entry, onClose, onSaved }: Props) {
+export function TransactionForm({
+  fund: initialFund,
+  kind: initialKind,
+  currency: initialCurrency = 'TRY',
+  entry,
+  onClose,
+  onSaved,
+}: Props) {
   const [kind, setKind] = useState(entry?.kind ?? initialKind);
+  // Every budget offered here keeps lira and dollars (student subscriptions, lira only, are not offered).
+  const [currency, setCurrency] = useState<Currency>(entry?.currency ?? initialCurrency);
   const [removeFile, setRemoveFile] = useState(false);
   // An old category that is no longer in the list (renamed since) stays selectable while editing.
   const categories =
@@ -49,6 +64,7 @@ export function TransactionForm({ fund: initialFund, kind: initialKind, entry, o
     const file = form.get('file');
     if (file instanceof File && !file.size) form.delete('file');
     form.set('kind', kind);
+    form.set('currency', currency);
     try {
       if (entry) {
         form.set('removeFile', String(removeFile));
@@ -84,6 +100,13 @@ export function TransactionForm({ fund: initialFund, kind: initialKind, entry, o
             مصروف
           </button>
         </div>
+        <div className="segmented" role="group" aria-label="العملة">
+          {CURRENCY_IDS.map(id => (
+            <button key={id} type="button" className={currency === id ? 'active' : ''} onClick={() => setCurrency(id)}>
+              {CURRENCY_NAMES[id]} {CURRENCIES[id]}
+            </button>
+          ))}
+        </div>
         <div className="form-grid">
           <label>
             الميزانية
@@ -111,7 +134,7 @@ export function TransactionForm({ fund: initialFund, kind: initialKind, entry, o
         </div>
         <div className="form-grid">
           <label>
-            المبلغ (₺)
+            المبلغ ({CURRENCIES[currency]})
             <input
               name="amount"
               type="number"

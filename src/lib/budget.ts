@@ -13,6 +13,18 @@ export const SHARED_FUNDS = FUND_IDS.filter(fund => fund !== 'faza');
 /** Budgets that take typed amounts: student subscriptions only take named student payments. */
 export const MANUAL_FUNDS = FUND_IDS.filter(fund => fund !== 'subs');
 
+/**
+ * Lira and dollars are two separate balances in each budget, never converted or added together. Student subscriptions
+ * are always paid in lira, so that budget has no dollar side.
+ */
+export const CURRENCIES = { TRY: '₺', USD: '$' } as const;
+export type Currency = keyof typeof CURRENCIES;
+export const CURRENCY_IDS = Object.keys(CURRENCIES) as Currency[];
+export const CURRENCY_NAMES: Record<Currency, string> = { TRY: 'ليرة', USD: 'دولار' };
+/** Budgets with a dollar side: all but student subscriptions. */
+export const DOLLAR_FUNDS: readonly Fund[] = FUND_IDS.filter(fund => fund !== 'subs');
+export const currenciesOf = (fund: Fund): Currency[] => (DOLLAR_FUNDS.includes(fund) ? CURRENCY_IDS : ['TRY']);
+
 /** Advertising subscriptions (union treasury); student subscriptions have their own budget. */
 export const INCOME_CATEGORIES = ['اشتراكات إعلانية', 'إعلانات', 'دعم', 'أخرى'];
 export const EXPENSE_CATEGORIES = ['أنشطة', 'مواصلات', 'ضيافة', 'مطبوعات', 'أخرى'];
@@ -27,20 +39,26 @@ export const canViewBudget = (user: { roleId: number }) => BUDGET_VIEWER_ROLE_ID
 export const canManageBudget = (user: { roleId: number }) => user.roleId === FINANCE_ROLE_ID;
 
 const amountFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** Latin digits (easier to read for amounts) with the lira sign; the isolate keeps it in order inside right-to-left text. */
-export const money = (value: number) => `\u2066${amountFormat.format(value)} ₺\u2069`;
+/**
+ * Latin digits (easier to read for amounts) with the currency sign (lira unless told otherwise); the isolate keeps it in
+ * order inside right-to-left text.
+ */
+export const money = (value: number, currency: Currency = 'TRY') =>
+  `\u2066${amountFormat.format(value)} ${CURRENCIES[currency]}\u2069`;
 
+/** One budget in one currency. */
 export type FundSummary = {
   fund: Fund;
   label: string;
+  currency: Currency;
   opening: number;
   income: number;
   expense: number;
   balance: number;
 };
-/** Adds up several budgets: the combined total on the budget page leaves out صندوق فزعة. */
-export function combineFunds(funds: FundSummary[], include: readonly Fund[] = SHARED_FUNDS) {
-  const picked = funds.filter(item => include.includes(item.fund));
+/** Adds up several budgets in one currency: the combined total on the budget page leaves out صندوق فزعة. */
+export function combineFunds(funds: FundSummary[], currency: Currency, include: readonly Fund[] = SHARED_FUNDS) {
+  const picked = funds.filter(item => item.currency === currency && include.includes(item.fund));
   const sum = (key: 'opening' | 'income' | 'expense' | 'balance') =>
     Math.round(picked.reduce((total, item) => total + item[key], 0) * 100) / 100;
   return { opening: sum('opening'), income: sum('income'), expense: sum('expense'), balance: sum('balance') };
@@ -49,6 +67,7 @@ export function combineFunds(funds: FundSummary[], include: readonly Fund[] = SH
 export type BudgetTransaction = {
   id: number;
   fund: Fund;
+  currency: Currency;
   kind: TransactionKind;
   amount: number;
   category: string;

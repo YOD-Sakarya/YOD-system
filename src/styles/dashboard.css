@@ -315,12 +315,27 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* Lira and dollars on their own rows: the two are never added together. */
+.budget-total-currencies {
+  display: grid;
+  gap: 12px;
+  margin-inline-start: auto;
+}
 .budget-total dl {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 28px;
   margin: 0;
-  margin-inline-start: auto;
+}
+.budget-total dl + dl {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.budget-total .currency-name {
+  min-width: 70px;
+}
+.budget-total .currency-name dd {
+  color: var(--red);
 }
 .budget-total dt {
   font-size: 12px;
@@ -338,6 +353,13 @@
 /* Five budgets with their balances do not fit one line on narrow screens. */
 .segmented.fund-tabs {
   flex-wrap: wrap;
+}
+.segmented.fund-tabs b + b {
+  margin-inline-start: 6px;
+}
+.segmented.currency-tabs {
+  width: fit-content;
+  margin-bottom: 18px;
 }
 .muted-note {
   font-size: 11px;

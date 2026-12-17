@@ -3,7 +3,20 @@ import { useLocation } from 'react-router-dom';
 import { Check, LoaderCircle, Plus, Trash2 } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
 import { api, json } from '../../lib/api';
-import { FUND_IDS, FUNDS, money, type BudgetReport, type Fund } from '../../lib/budget';
+import {
+  CURRENCIES,
+  currenciesOf,
+  FUND_IDS,
+  FUNDS,
+  money,
+  type BudgetReport,
+  type Currency,
+  type Fund,
+} from '../../lib/budget';
+
+/** One opening field per budget and currency: lira for all five, dollars for all but student subscriptions. */
+const OPENING_FIELDS = FUND_IDS.flatMap(fund => currenciesOf(fund).map(currency => ({ fund, currency })));
+const fieldKey = (fund: Fund, currency: Currency) => `${fund}:${currency}`;
 import { number } from '../../lib/format';
 import type { Cycle } from '../../types';
 import { DeleteCycleDialog, type DeletedCycleSummary } from './DeleteCycleDialog';
@@ -23,15 +36,21 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = cycles.find(c => c.isCurrent);
-  // What is left in each budget now: shown as a reminder when typing the new year's opening balances.
-  const [closing, setClosing] = useState<Partial<Record<Fund, number>>>({});
-  const emptyOpening = () => Object.fromEntries(FUND_IDS.map(fund => [fund, ''])) as Record<Fund, string>;
-  const [opening, setOpening] = useState<Record<Fund, string>>(emptyOpening);
+  // What is left in each budget now (per currency): shown as a reminder when typing the new year's opening balances.
+  const [closing, setClosing] = useState<Record<string, number>>({});
+  const emptyOpening = () =>
+    Object.fromEntries(OPENING_FIELDS.map(field => [fieldKey(field.fund, field.currency), ''])) as Record<
+      string,
+      string
+    >;
+  const [opening, setOpening] = useState<Record<string, string>>(emptyOpening);
   useEffect(() => {
     if (!creating) return;
     setOpening(emptyOpening());
     api<BudgetReport>('/budget')
-      .then(report => setClosing(Object.fromEntries(report.funds.map(item => [item.fund, item.balance]))))
+      .then(report =>
+        setClosing(Object.fromEntries(report.funds.map(item => [fieldKey(item.fund, item.currency), item.balance]))),
+      )
       .catch(() => setClosing({}));
   }, [creating]);
 
@@ -46,7 +65,13 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
         body: json({
           name: values.name,
           startDate: values.startDate,
-          openings: Object.fromEntries(FUND_IDS.map(fund => [fund, Number(opening[fund])])),
+          openings: Object.fromEntries(FUND_IDS.map(fund => [fund, Number(opening[fieldKey(fund, 'TRY')])])),
+          openingsUsd: Object.fromEntries(
+            OPENING_FIELDS.filter(field => field.currency === 'USD').map(field => [
+              field.fund,
+              Number(opening[fieldKey(field.fund, 'USD')]),
+            ]),
+          ),
         }),
       });
       await onChanged();
@@ -158,34 +183,38 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
               </label>
             </div>
             <p className="form-notice">
-              اكتب ما تبقّى في كل ميزانية عند بداية العام الجديد. يستطيع المسؤول المالي تصحيحه لاحقًا.
+              اكتب ما تبقّى في كل ميزانية عند بداية العام الجديد، بالليرة وبالدولار (اشتراكات الطلاب بالليرة فقط).
+              يستطيع المسؤول المالي تصحيحه لاحقًا.
             </p>
             <div className="form-grid">
-              {FUND_IDS.map(fund => (
-                <label key={fund}>
-                  الرصيد المتبقي: {FUNDS[fund]} (₺)
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    dir="ltr"
-                    value={opening[fund]}
-                    onChange={event => setOpening(state => ({ ...state, [fund]: event.target.value }))}
-                  />
-                  {closing[fund] !== undefined && (
-                    <small>
-                      رصيد العام السابق: {money(closing[fund]!)}{' '}
-                      <button
-                        type="button"
-                        className="text-link"
-                        onClick={() => setOpening(state => ({ ...state, [fund]: String(closing[fund]) }))}
-                      >
-                        نفس الرصيد
-                      </button>
-                    </small>
-                  )}
-                </label>
-              ))}
+              {OPENING_FIELDS.map(({ fund, currency }) => {
+                const key = fieldKey(fund, currency);
+                return (
+                  <label key={key}>
+                    الرصيد المتبقي: {FUNDS[fund]} ({CURRENCIES[currency]})
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      dir="ltr"
+                      value={opening[key]}
+                      onChange={event => setOpening(state => ({ ...state, [key]: event.target.value }))}
+                    />
+                    {closing[key] !== undefined && (
+                      <small>
+                        رصيد العام السابق: {money(closing[key], currency)}{' '}
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => setOpening(state => ({ ...state, [key]: String(closing[key]) }))}
+                        >
+                          نفس الرصيد
+                        </button>
+                      </small>
+                    )}
+                  </label>
+                );
+              })}
             </div>
             <div className="form-actions">
               <button type="button" className="button secondary" disabled={busy} onClick={() => setCreating(false)}>

@@ -6,7 +6,11 @@ import { canManageBudget, canViewBudget } from '../security.js';
 import {
   budgetSummary,
   categoriesFor,
+  CURRENCIES,
+  CURRENCY_IDS,
   FUND_IDS,
+  fundHasCurrency,
+  openingColumn,
   FUNDS,
   roundMoney,
   TRANSACTION_KINDS,
@@ -21,6 +25,7 @@ const money = z.coerce
   .refine(value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, 'المبلغ بكسرين عشريين على الأكثر.');
 const transactionSchema = z.object({
   fund: z.enum(FUND_IDS),
+  currency: z.enum(CURRENCY_IDS).default('TRY'),
   kind: z.enum(TRANSACTION_KINDS),
   amount: money.refine(value => value > 0 && value <= 1e9, 'أدخل مبلغًا أكبر من صفر.'),
   category: z.string().trim().min(1).max(60),
@@ -31,6 +36,7 @@ const transactionSchema = z.object({
 const editSchema = transactionSchema.extend({ removeFile: z.enum(['true', 'false']).default('false') });
 const openingSchema = z.object({
   fund: z.enum(FUND_IDS),
+  currency: z.enum(CURRENCY_IDS).default('TRY'),
   amount: money.refine(value => Math.abs(value) <= 1e9, 'المبلغ كبير جدًا.'),
 });
 
@@ -38,12 +44,14 @@ const openingSchema = z.object({
 function checkEntry(body: z.infer<typeof transactionSchema>) {
   // The student subscriptions budget lives on the subscriptions page: its money comes only from named student payments.
   if (body.fund === 'subs') fail(400, 'ميزانية اشتراكات الطلاب تُدار من صفحة الاشتراكات باسم كل طالب.');
+  if (!fundHasCurrency(body.fund, body.currency)) fail(400, 'هذه الميزانية بالليرة فقط.');
   if (!categoriesFor(body.kind).includes(body.category)) fail(400, 'اختر تصنيفًا من القائمة.');
   if (Number.isNaN(Date.parse(body.txDate))) fail(400, 'التاريخ غير صالح.');
   if (body.txDate > new Date().toISOString().slice(0, 10)) fail(400, 'لا يمكن تسجيل حركة بتاريخ في المستقبل.');
 }
 
-const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(value);
+const formatAmount = (value: number, currency: keyof typeof CURRENCIES = 'TRY') =>
+  `${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(value)} ${CURRENCIES[currency]}`;
 
 /**
  * The union's five budgets (see FUNDS), kept per year. The president, secretary general, financial officer, oversight
@@ -69,7 +77,7 @@ export function budgetRoutes({ query, audit }: AppContext) {
     const [cycle] = await query('SELECT "Name" AS name FROM "Cycles" WHERE "CycleId"=$1', [cycleId]);
     if (!cycle) fail(404, 'العام غير موجود.');
     const transactions = await query(
-      `SELECT t."TransactionId" AS id, t."Fund" AS fund, t."Kind" AS kind, t."Amount"::float8 AS amount,
+      `SELECT t."TransactionId" AS id, t."Fund" AS fund, t."Currency" AS currency, t."Kind" AS kind, t."Amount"::float8 AS amount,
           t."Category" AS category, t."Description" AS description, t."TxDate"::text AS "txDate",
           t."CreatedAt" AS "createdAt", u."FullName" AS "createdByName", (t."FilePath" IS NOT NULL) AS "hasAttachment",
           t."UpdatedAt" AS "updatedAt",
@@ -94,8 +102,8 @@ export function budgetRoutes({ query, audit }: AppContext) {
     const cycleId = await getCurrentCycleId(query);
     const filePath = req.file ? await saveFile(req.file) : null;
     const [created] = await query(
-      `INSERT INTO "BudgetTransactions" ("CycleId","Fund","Kind","Amount","Category","Description","TxDate","FilePath","CreatedByUserId")
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING "TransactionId" AS id`,
+      `INSERT INTO "BudgetTransactions" ("CycleId","Fund","Kind","Amount","Category","Description","TxDate","FilePath","CreatedByUserId","Currency")
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING "TransactionId" AS id`,
       [
         cycleId,
         body.fund,
@@ -106,13 +114,14 @@ export function budgetRoutes({ query, audit }: AppContext) {
         body.txDate,
         filePath,
         req.actor.userId,
+        body.currency,
       ],
     );
     await audit(req, {
       action: 'budget.add',
       targetType: 'budget',
       targetId: created.id,
-      summary: `${body.kind === 'income' ? 'سجّل دخلًا' : 'سجّل مصروفًا'} ${formatAmount(body.amount)} في ${FUNDS[body.fund]} (${body.category})`,
+      summary: `${body.kind === 'income' ? 'سجّل دخلًا' : 'سجّل مصروفًا'} ${formatAmount(body.amount, body.currency)} في ${FUNDS[body.fund]} (${body.category})`,
       details: { ...body, hasAttachment: Boolean(filePath) },
     });
     res.status(201).json({ transactionId: created.id });
@@ -125,8 +134,8 @@ export function budgetRoutes({ query, audit }: AppContext) {
     checkEntry(body);
     const cycleId = await getCurrentCycleId(query);
     const [row] = await query(
-      `SELECT "CycleId" AS "cycleId","Fund" AS fund,"Kind" AS kind,"Amount"::float8 AS amount,"Category" AS category,
-          "Description" AS description,"TxDate"::text AS "txDate","FilePath" AS "filePath"
+      `SELECT "CycleId" AS "cycleId","Fund" AS fund,"Currency" AS currency,"Kind" AS kind,"Amount"::float8 AS amount,
+          "Category" AS category,"Description" AS description,"TxDate"::text AS "txDate","FilePath" AS "filePath"
         FROM "BudgetTransactions" WHERE "TransactionId"=$1`,
       [transactionId],
     );
@@ -137,7 +146,7 @@ export function budgetRoutes({ query, audit }: AppContext) {
     const filePath = req.file ? await saveFile(req.file) : body.removeFile === 'true' ? null : row.filePath;
     await query(
       `UPDATE "BudgetTransactions" SET "Fund"=$2,"Kind"=$3,"Amount"=$4,"Category"=$5,"Description"=$6,"TxDate"=$7,
-          "FilePath"=$8,"UpdatedAt"=NOW(),"UpdatedByUserId"=$9 WHERE "TransactionId"=$1`,
+          "FilePath"=$8,"UpdatedAt"=NOW(),"UpdatedByUserId"=$9,"Currency"=$10 WHERE "TransactionId"=$1`,
       [
         transactionId,
         body.fund,
@@ -148,16 +157,18 @@ export function budgetRoutes({ query, audit }: AppContext) {
         body.txDate,
         filePath,
         req.actor.userId,
+        body.currency,
       ],
     );
     await audit(req, {
       action: 'budget.edit',
       targetType: 'budget',
       targetId: transactionId,
-      summary: `عدّل ${body.kind === 'income' ? 'دخلًا' : 'مصروفًا'} في ${FUNDS[body.fund]}: ${formatAmount(row.amount)} ← ${formatAmount(body.amount)} (${body.category})`,
+      summary: `عدّل ${body.kind === 'income' ? 'دخلًا' : 'مصروفًا'} في ${FUNDS[body.fund]}: ${formatAmount(row.amount, row.currency)} ← ${formatAmount(body.amount, body.currency)} (${body.category})`,
       details: {
         before: {
           fund: row.fund,
+          currency: row.currency,
           kind: row.kind,
           amount: row.amount,
           category: row.category,
@@ -171,18 +182,21 @@ export function budgetRoutes({ query, audit }: AppContext) {
     res.json({ transactionId });
   });
 
-  /** The financial officer sets or corrects what each budget held when the current year began. */
+  /** The financial officer sets or corrects what each budget held in one currency when the current year began. */
   router.put('/opening', finance, async (req, res) => {
     const body = openingSchema.parse(req.body);
+    if (!fundHasCurrency(body.fund, body.currency)) fail(400, 'هذه الميزانية بالليرة فقط.');
+    const column = openingColumn(body.currency);
     const cycleId = await getCurrentCycleId(query);
     const [previous] = await query(
-      'SELECT "Amount"::float8 AS amount FROM "BudgetOpening" WHERE "CycleId"=$1 AND "Fund"=$2',
+      `SELECT ${column}::float8 AS amount FROM "BudgetOpening" WHERE "CycleId"=$1 AND "Fund"=$2`,
       [cycleId, body.fund],
     );
     const amount = roundMoney(body.amount);
+    // A new row starts with 0 in the other currency; an existing row keeps it.
     await query(
-      `INSERT INTO "BudgetOpening" ("CycleId","Fund","Amount") VALUES ($1,$2,$3)
-        ON CONFLICT ("CycleId","Fund") DO UPDATE SET "Amount"=EXCLUDED."Amount"`,
+      `INSERT INTO "BudgetOpening" ("CycleId","Fund",${column}) VALUES ($1,$2,$3)
+        ON CONFLICT ("CycleId","Fund") DO UPDATE SET ${column}=EXCLUDED.${column}`,
       [cycleId, body.fund, amount],
     );
     const before = roundMoney(Number(previous?.amount ?? 0));
@@ -190,18 +204,18 @@ export function budgetRoutes({ query, audit }: AppContext) {
       action: 'budget.opening',
       targetType: 'budget',
       targetId: cycleId,
-      summary: `غيّر الرصيد الافتتاحي لـ${FUNDS[body.fund as Fund]}: ${formatAmount(before)} ← ${formatAmount(amount)}`,
-      details: { fund: body.fund, before, after: amount },
+      summary: `غيّر الرصيد الافتتاحي لـ${FUNDS[body.fund as Fund]}: ${formatAmount(before, body.currency)} ← ${formatAmount(amount, body.currency)}`,
+      details: { fund: body.fund, currency: body.currency, before, after: amount },
     });
-    res.json({ fund: body.fund, amount });
+    res.json({ fund: body.fund, currency: body.currency, amount });
   });
 
   router.delete('/transactions/:id', finance, async (req, res) => {
     const transactionId = id(req.params.id);
     const cycleId = await getCurrentCycleId(query);
     const [row] = await query(
-      `SELECT "CycleId" AS "cycleId","Fund" AS fund,"Kind" AS kind,"Amount"::float8 AS amount,"Category" AS category,
-          "TxDate"::text AS "txDate","FilePath" IS NOT NULL AS "hasAttachment" FROM "BudgetTransactions" WHERE "TransactionId"=$1`,
+      `SELECT "CycleId" AS "cycleId","Fund" AS fund,"Currency" AS currency,"Kind" AS kind,"Amount"::float8 AS amount,
+          "Category" AS category,"TxDate"::text AS "txDate","FilePath" IS NOT NULL AS "hasAttachment" FROM "BudgetTransactions" WHERE "TransactionId"=$1`,
       [transactionId],
     );
     if (!row) fail(404, 'الحركة غير موجودة.');
@@ -214,7 +228,7 @@ export function budgetRoutes({ query, audit }: AppContext) {
       action: 'budget.delete',
       targetType: 'budget',
       targetId: transactionId,
-      summary: `حذف ${row.kind === 'income' ? 'دخلًا' : 'مصروفًا'} ${formatAmount(row.amount)} من ${FUNDS[row.fund as keyof typeof FUNDS]} (${row.category})`,
+      summary: `حذف ${row.kind === 'income' ? 'دخلًا' : 'مصروفًا'} ${formatAmount(row.amount, row.currency)} من ${FUNDS[row.fund as keyof typeof FUNDS]} (${row.category})`,
       details: row,
     });
     res.sendStatus(204);

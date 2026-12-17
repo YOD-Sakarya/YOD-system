@@ -14,7 +14,7 @@ The executive committee and its committees use it to:
 3. hold **votes** on decisions;
 4. be administered by one **developer** role (users, yearly cycles, deletions, storage).
 
-Every year the people change, so accounts are *seats* that the developer hands to new people, and each year is an
+Every year the people change, so accounts are _seats_ that the developer hands to new people, and each year is an
 archived **cycle** that stays readable but is no longer editable (except by the developer).
 
 UI language is Arabic. Code, comments and this file are English. Domain words are kept in Arabic where they are
@@ -86,16 +86,16 @@ Always run `npx tsc --noEmit && npm test && npm run build` before committing. Fo
 
 ## 5. Environment variables
 
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` (or `ConnectionStrings__DefaultConnection`) | Neon PostgreSQL |
-| `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET`, or `Cloudinary__*`) | file storage |
-| `APP_ORIGIN` | site origin for the CSRF check (same-host Origin is also accepted) |
-| `AUTH_PROVIDER` | `legacy` (default: username/email + password, cookie) or `neon` (managed Better Auth, explicit opt-in: it changes how every member signs in) |
-| `NEON_AUTH_URL` | required when `AUTH_PROVIDER=neon` |
-| `JWT_SECRET` (or `Jwt__Key`) | ≥ 32 chars, required in legacy mode |
-| `STORAGE_CLOUDINARY_LIMIT_GB` (default from plan credits, else 25), `STORAGE_DB_LIMIT_MB` (default 512) | storage bar limits |
-| `PORT`, `HOST`, `NODE_ENV`, `VERCEL` | runtime |
+| Variable                                                                                                | Purpose                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL` (or `ConnectionStrings__DefaultConnection`)                                              | Neon PostgreSQL                                                                                                                              |
+| `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET`, or `Cloudinary__*`)                    | file storage                                                                                                                                 |
+| `APP_ORIGIN`                                                                                            | site origin for the CSRF check (same-host Origin is also accepted)                                                                           |
+| `AUTH_PROVIDER`                                                                                         | `legacy` (default: username/email + password, cookie) or `neon` (managed Better Auth, explicit opt-in: it changes how every member signs in) |
+| `NEON_AUTH_URL`                                                                                         | required when `AUTH_PROVIDER=neon`                                                                                                           |
+| `JWT_SECRET` (or `Jwt__Key`)                                                                            | ≥ 32 chars, required in legacy mode                                                                                                          |
+| `STORAGE_CLOUDINARY_LIMIT_GB` (default from plan credits, else 25), `STORAGE_DB_LIMIT_MB` (default 512) | storage bar limits                                                                                                                           |
+| `PORT`, `HOST`, `NODE_ENV`, `VERCEL`                                                                    | runtime                                                                                                                                      |
 
 Secrets live in `.env` (git-ignored), Vercel project settings, and nowhere else. `.migration-data/` is private recovery data.
 
@@ -116,17 +116,17 @@ Sequences: after a restore, make sure identity sequences are ≥ max id (this on
 
 ## 7. Roles, types and statuses (stored literally)
 
-| Id | Role (Arabic) | Group |
-| --- | --- | --- |
-| 1 | رئيس الهيئة التنفيذية | leadership, reviewer, vote manager |
-| 2 | نائب الرئيس | leadership |
-| 3 | أمين عام | leadership, reviewer, vote manager |
-| 4 | مسؤول مالي | leadership, reviewer |
-| 5-9 | علاقات، أكاديمي، أنشطة، طالبات، إعلامي | committees |
-| 10 | رئيس لجنة الرقابة | oversight |
-| 12 | نائب رئيس لجنة الرقابة | oversight |
-| 13 | المقرر | oversight |
-| 11 | مطوّر | **developer** |
+| Id  | Role (Arabic)                          | Group                              |
+| --- | -------------------------------------- | ---------------------------------- |
+| 1   | رئيس الهيئة التنفيذية                  | leadership, reviewer, vote manager |
+| 2   | نائب الرئيس                            | leadership                         |
+| 3   | أمين عام                               | leadership, reviewer, vote manager |
+| 4   | مسؤول مالي                             | leadership, reviewer               |
+| 5-9 | علاقات، أكاديمي، أنشطة، طالبات، إعلامي | committees                         |
+| 10  | رئيس لجنة الرقابة                      | oversight                          |
+| 12  | نائب رئيس لجنة الرقابة                 | oversight                          |
+| 13  | المقرر                                 | oversight                          |
+| 11  | مطوّر                                  | **developer**                      |
 
 Document types: 1 تصور (proposal), 2 تقرير (report), 3 بيان, 4 محضر, 5 خطة.
 Upload permissions (`RoleDocPerms`): role 1 → 1,2,3; role 2 → 1,2; role 3 → 1,2,3,4; role 4 → 1,2; roles 5-9 → 1,2,5;
@@ -140,6 +140,7 @@ and `1,3,4`). Change them together.
 ## 8. Business rules (enforced on the server; the UI only mirrors them)
 
 ### 8.1 Documents
+
 - Upload: needs a `RoleDocPerms` row for the actor's role (developer: any). New documents go to the **current cycle**;
   only the developer may pass `cycleId` to upload into an archived cycle.
 - Status on create/edit: pending if the document needs reviewers (see 8.2), otherwise `لا يحتاج إلى مراجعة`.
@@ -150,26 +151,31 @@ and `1,3,4`). Change them together.
   from everyone except oversight roles and the developer.
 
 ### 8.2 Reviews (`POST /api/reviews`)
+
 `requiredReviewerRoles(docTypeId, ownerRoleId)`:
+
 - proposal (type 1) → roles **1, 3, 4**;
 - any document owned by an oversight role → the **other two** oversight roles (the owner's acceptance is implied);
 - otherwise none.
-Reviewer must be in that set; only the current cycle; a reviewer's new review replaces their old one. Status =
-pending until every required role has reviewed, then accepted only if all accepted, else rejected.
+  Reviewer must be in that set; only the current cycle; a reviewer's new review replaces their old one. Status =
+  pending until every required role has reviewed, then accepted only if all accepted, else rejected.
 
 ### 8.3 Votes
+
 Create: roles 1, 3, developer; `closeAt` (optional) must be in the future; 2-10 distinct options. Everyone may vote;
 a vote can be changed while the session is open and in the current cycle. Close: managers or the creator, computes the decision.
 Delete: developer only.
 Each session has a **kind**: `اجتماع` (meeting, everyone votes) or `قرار` (decision, oversight members 10/12/13 can read but not vote; the server answers 403). Existing sessions are meetings (`VoteSessions.Kind`, added by `db:upgrade`).
 
 ### 8.4 Cycles (years)
+
 Exactly one current cycle. `POST /api/cycles` (developer) archives the current one (`EndDate = start − 1 day`).
 `DELETE /api/cycles/:id` (developer) requires `{confirm: <exact cycle name>}`, deletes its documents, reviews, votes and
 Cloudinary files in one transaction, refuses to delete the only cycle, and promotes the latest remaining cycle if the current one was deleted.
 Archived cycles are read-only for everyone except the developer (who may add/edit/delete documents there).
 
 ### 8.5 Accounts (legacy mode)
+
 - Sign-in by **username or email** (an email only matches when exactly one account uses it). Rate limit 30 / 15 min.
 - **Registration is closed** (`/api/auth/register` → 403). The developer creates accounts (`/api/users`) and hands seats to new people by editing the account (changing the username requires a new password).
 - Session: HTTP-only cookie `yod_session` (JWT, 1 day, `path=/api`). The JWT carries `ver = sha256(PasswordHash)[0:16]`, so
@@ -184,6 +190,7 @@ Archived cycles are read-only for everyone except the developer (who may add/edi
   (a normal hash lifts the restriction). There is no forgot-password by email; members ask the developer.
 
 ### 8.6 Better Auth / Neon mode (`AUTH_PROVIDER=neon`, explicit opt-in; production still runs `legacy` until the switch-over)
+
 Browser talks to Neon Auth for sign-in/sign-up/forgot/reset password; the API verifies the Bearer JWT (JWKS) and maps the
 identity to a `Users` row: first by `AuthIdentities`, then by verified email; **an unknown email is rejected (403)**, nothing is auto-created.
 Password reset email is sent by Neon (link valid 15 min). Before enabling: add the site to Neon Console → Auth → Domains, confirm email
@@ -213,11 +220,13 @@ revoking other sessions. After Neon stores the changed credential, the API remov
 Email verification is still required. No plaintext password or managed password hash is stored by the app.
 
 ### 8.7 Search (client side, `src/lib/search.ts` + `src/lib/commands.ts`)
+
 One index over documents and votes of **all** cycles, committees, pages, role-aware actions (add document, new vote, change
 password/email, status filters, sign out, developer shortcuts) and, for the developer, users. Arabic folding (alef/ya/ta-marbuta
 variants, diacritics, Arabic digits), AND matching, ranking: title prefix > word prefix > substring > other fields. Shortcuts: `/` and Ctrl/⌘+K.
 
 ### 8.8 Storage bar (developer)
+
 `GET /api/storage`: Cloudinary `usage()` (storage bytes vs plan limit) and `pg_database_size`. Levels: ok < 75 %, warning ≥ 75 %,
 critical ≥ 90 %, full ≥ 100 %. Shown in the top bar and the "المساحة" tab; refreshed every 5 minutes.
 
@@ -240,7 +249,7 @@ Middleware order in `createApp()`: helmet → json/cookies → Origin check → 
 - CSS: component styles in the matching file under `src/styles/`; breakpoints only in `responsive.css` (≤1200, ≤850, ≤600, ≥1500).
   Anything `position:absolute` inside a scrolling table must have a positioned scroll box (`.table-scroll{position:relative}`), otherwise it
   stretches the page sideways on phones.
-- Comments explain *why* and the rule, in English, as doc comments above functions/components.
+- Comments explain _why_ and the rule, in English, as doc comments above functions/components.
 - Database changes go in `server/upgrade-schema.ts` as **additive, idempotent, transactional** steps; the previous app version must keep working during the rollout.
 - Do **not** commit `.env`, `Yod_System.env`, `.migration-data/`, dumps or credentials. Do **not** add `Co-Authored-By` trailers for AI tools to commits (the owner asked for none).
 
@@ -271,6 +280,7 @@ Middleware order in `createApp()`: helmet → json/cookies → Origin check → 
 Update them when the behaviour they describe changes.
 
 ### 8.9 Plain-text legacy passwords (security debt)
+
 Accounts migrated from the original .NET app kept their passwords as **plain text** in `Users.PasswordHash` (12 of 13 in production when
 checked). `npm run db:hash-passwords` (dry run) / `-- --apply` replaces them with scrypt hashes without changing any member's password. The
 column also holds `!neon-managed:` / `!neon-temporary:` markers (Better Auth seats), which are never touched. Never print stored values.
@@ -298,7 +308,13 @@ column also holds `!neon-managed:` / `!neon-temporary:` markers (Better Auth sea
 - Categories: income اشتراكات إعلانية/إعلانات/دعم/أخرى, spending أنشطة/مواصلات/ضيافة/مطبوعات/أخرى. «اشتراكات إعلانية» are
   advertisers' subscriptions (the treasury's old «اشتراكات» lines were renamed by `db:upgrade`); student subscriptions
   are a separate budget with the system category «اشتراكات الطلاب».
-- **Combined total** at the top of the budget page: every budget except صندوق فزعة (`SHARED_FUNDS`, `combineFunds`).
+- **Lira and dollars.** Every budget except اشتراكات الطلاب keeps two separate balances, Turkish lira (`TRY`, ₺) and US
+  dollars (`USD`, $) (`CURRENCIES`, `DOLLAR_FUNDS`, `currenciesOf`). Each entry has a `Currency` (default `TRY`); the
+  opening is one row per year and budget with `Amount` (lira) and `AmountUsd` (dollars). Nothing is converted and the two
+  are never added together; student subscriptions are lira only (a dollar entry or opening there is 400).
+  `budgetSummary` returns one row per budget and currency (none for subs in dollars).
+- **Combined total** at the top of the budget page: every budget except صندوق فزعة (`SHARED_FUNDS`, `combineFunds`),
+  one row per currency.
 - **Student subscriptions take only named payments:** the server refuses any typed entry in `subs` (400) and the entry
   form offers only `MANUAL_FUNDS`. On the budget page's اشتراكات الطلاب tab the financial officer's button is
   «تسجيل اشتراك», which opens the same student form as the subscriptions page; that page also shows the budget's cards
@@ -308,10 +324,11 @@ column also holds `!neon-managed:` / `!neon-temporary:` markers (Better Auth sea
   entries and sets opening balances** (`canManageBudget`), and only in the current year; the developer is view-only.
   Receipts are served only through `/api/budget/transactions/:id/view|download` behind the same check.
 - Endpoints: `GET /budget`, `POST /budget/transactions`, `PUT /budget/transactions/:id` (any field; a new file replaces
-  the receipt, `removeFile=true` drops it), `DELETE /budget/transactions/:id`, `PUT /budget/opening` (`{fund, amount}`,
-  upsert for the current year). Lines created by a student payment are edited/deleted only from the subscriptions page (409).
+  the receipt, `removeFile=true` drops it), `DELETE /budget/transactions/:id`, `PUT /budget/opening` (`{fund, currency, amount}`,
+  upsert for the current year). Entries take `currency` (`TRY` when left out). Lines created by a student payment are edited/deleted only from the subscriptions page (409).
 - Opening balances: the developer types one per budget when creating a year (`POST /api/cycles` takes
-  `openings: {subs, union, dhiyazan, aram, faza}`, missing ones are 0; the form shows last year's closing balance), and
+  `openings: {subs, union, dhiyazan, aram, faza}` in lira and `openingsUsd: {union, dhiyazan, aram, faza}` in dollars,
+  missing ones are 0; the form shows last year's closing balance), and
   the financial officer can correct them during the year. A year with budget entries cannot be deleted. Entries of
   finished years are read-only.
 - Money is `numeric(14,2)`; sums are rounded with `roundMoney`. Every add/edit/delete/opening change/receipt view is

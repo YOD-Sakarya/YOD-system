@@ -2,17 +2,18 @@ import { useState, type FormEvent } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
 import { api, json } from '../../lib/api';
-import { FUNDS, money, type Fund } from '../../lib/budget';
+import { CURRENCIES, CURRENCY_NAMES, FUNDS, money, type Currency, type Fund } from '../../lib/budget';
 
 type Props = {
   fund: Fund;
+  currency?: Currency;
   current: number;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 };
 
 /** The financial officer sets what a budget held when the current year began (it changes the remaining balance). */
-export function OpeningForm({ fund, current, onClose, onSaved }: Props) {
+export function OpeningForm({ fund, currency = 'TRY', current, onClose, onSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,8 +23,8 @@ export function OpeningForm({ fund, current, onClose, onSaved }: Props) {
     setError('');
     const amount = Number(new FormData(event.currentTarget).get('amount'));
     try {
-      await api('/budget/opening', { method: 'PUT', body: json({ fund, amount }) });
-      await onSaved(`تم تعديل الرصيد الافتتاحي لـ${FUNDS[fund]}.`);
+      await api('/budget/opening', { method: 'PUT', body: json({ fund, currency, amount }) });
+      await onSaved(`تم تعديل الرصيد الافتتاحي بال${CURRENCY_NAMES[currency]} لـ${FUNDS[fund]}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر حفظ الرصيد الافتتاحي.');
       setBusy(false);
@@ -31,7 +32,7 @@ export function OpeningForm({ fund, current, onClose, onSaved }: Props) {
   }
 
   return (
-    <Modal title={`الرصيد الافتتاحي: ${FUNDS[fund]}`} onClose={onClose} busy={busy}>
+    <Modal title={`الرصيد الافتتاحي بال${CURRENCY_NAMES[currency]}: ${FUNDS[fund]}`} onClose={onClose} busy={busy}>
       <form className="form-stack modal-body" onSubmit={submit}>
         {error && (
           <p role="alert" className="form-error">
@@ -39,11 +40,11 @@ export function OpeningForm({ fund, current, onClose, onSaved }: Props) {
           </p>
         )}
         <p className="form-notice">
-          ما كان في هذه الميزانية عند بداية العام الحالي. القيمة الحالية: {money(current)}. تغييرها يغيّر الرصيد المتبقي
-          بالفرق نفسه.
+          ما كان في هذه الميزانية عند بداية العام الحالي. القيمة الحالية: {money(current, currency)}. تغييرها يغيّر
+          الرصيد المتبقي بالفرق نفسه.
         </p>
         <label>
-          الرصيد الافتتاحي (₺)
+          الرصيد الافتتاحي ({CURRENCIES[currency]})
           <input
             name="amount"
             type="number"

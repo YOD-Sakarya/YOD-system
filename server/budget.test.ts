@@ -164,12 +164,23 @@ test('the financial officer adds an entry; categories, dates and amounts are val
       assert.deepEqual(insert?.values.slice(0, 7), [2, 'union', 'income', 150.5, 'اشتراكات إعلانية', '', '2026-11-01']);
       assert.equal(insert?.values[7], null); // no attachment
       assert.equal(insert?.values[8], finance.userId);
+      assert.equal(insert?.values[9], 'TRY'); // lira unless the entry says otherwise
       assert.ok(calls.some(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.add'));
       // Spending uses its own list, which includes «أخرى».
       assert.equal((await post({ ...entry, kind: 'expense', category: 'أخرى' })).status, 201);
       // The three newer budgets accept entries too.
       for (const fund of ['dhiyazan', 'aram']) assert.equal((await post({ ...entry, fund })).status, 201);
-      // The student subscriptions budget only takes named student payments (from the subscriptions page).
+      // The four other budgets also keep dollars, as a separate balance; an unknown currency is refused.
+      for (const fund of ['union', 'dhiyazan', 'aram', 'faza']) {
+        assert.equal((await post({ ...entry, fund, currency: 'USD' })).status, 201);
+        assert.equal(
+          calls.filter(call => call.sql.includes('INSERT INTO "BudgetTransactions"')).at(-1)?.values[9],
+          'USD',
+        );
+      }
+      assert.equal((await post({ ...entry, currency: 'EUR' })).status, 400);
+      // The student subscriptions budget only takes named student payments (from the subscriptions page), in lira.
+      assert.equal((await post({ ...entry, fund: 'subs', currency: 'USD' })).status, 400);
       const inserts = () => calls.filter(call => call.sql.includes('INSERT INTO "BudgetTransactions"')).length;
       const before = inserts();
       assert.equal((await post({ ...entry, fund: 'subs' })).status, 400);
@@ -246,7 +257,11 @@ test('the financial officer edits any field of an entry; the receipt is kept unl
         '2026-11-01',
         storedEntry.filePath,
         4,
+        'TRY',
       ]);
+      // An entry typed in the wrong currency is corrected by editing it.
+      assert.equal((await put({ ...moved, currency: 'USD' })).status, 200);
+      assert.equal(calls.filter(call => call.sql.includes('UPDATE "BudgetTransactions"')).at(-1)?.values[9], 'USD');
       const log = calls.find(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.edit');
       assert.ok(log);
       assert.equal(JSON.parse(String(log.values[7])).before.amount, 100);
@@ -291,6 +306,14 @@ test('the financial officer sets the opening balance of any budget in the curren
       const upsert = calls.find(call => call.sql.includes('INSERT INTO "BudgetOpening"'));
       assert.match(upsert!.sql, /ON CONFLICT/);
       assert.deepEqual(upsert?.values, [2, 'dhiyazan', 1250.5]);
+      assert.match(upsert!.sql, /\("CycleId","Fund","Amount"\)/);
+      // The dollar opening is its own amount; student subscriptions have none.
+      assert.equal((await put({ fund: 'faza', currency: 'USD', amount: 300 })).status, 200);
+      const dollars = calls.filter(call => call.sql.includes('INSERT INTO "BudgetOpening"')).at(-1);
+      assert.match(dollars!.sql, /\("CycleId","Fund","AmountUsd"\)/);
+      assert.match(dollars!.sql, /SET "AmountUsd"=EXCLUDED."AmountUsd"/);
+      assert.deepEqual(dollars?.values, [2, 'faza', 300]);
+      assert.equal((await put({ fund: 'subs', currency: 'USD', amount: 1 })).status, 400);
       assert.ok(
         calls.some(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.opening'),
       );
@@ -347,19 +370,23 @@ test('a new year stores an opening balance for each of the five budgets', async 
         fetch(base + '/api/cycles', { method: 'POST', headers, body: JSON.stringify(body) });
       assert.equal((await post({ name: '2027/2028', startDate: '2027-09-01' })).status, 400);
       assert.equal((await post({ name: '2027/2028', startDate: '2027-09-01', openings: { union: 'x' } })).status, 400);
+      // Student subscriptions have no dollar side.
+      const subsDollars = { name: '2027/2028', startDate: '2027-09-01', openings: {}, openingsUsd: { subs: 5 } };
+      assert.equal((await post(subsDollars)).status, 400);
       const ok = await post({
         name: '2027/2028',
         startDate: '2027-09-01',
         openings: { union: 4396.52, faza: 45067.89, aram: 10 },
+        openingsUsd: { union: 120, faza: 50.5 },
       });
       assert.equal(ok.status, 201);
       // Every budget gets a row; the ones left out start at zero.
       assert.deepEqual(inserted, [
-        [3, 'subs', 0],
-        [3, 'union', 4396.52],
-        [3, 'dhiyazan', 0],
-        [3, 'aram', 10],
-        [3, 'faza', 45067.89],
+        [3, 'subs', 0, 0],
+        [3, 'union', 4396.52, 120],
+        [3, 'dhiyazan', 0, 0],
+        [3, 'aram', 10, 0],
+        [3, 'faza', 45067.89, 50.5],
       ]);
     },
     budgetHandler,
@@ -370,35 +397,45 @@ test('a new year stores an opening balance for each of the five budgets', async 
 test('totals add opening and income, subtract spending and round to two decimals', async () => {
   const summary = await budgetSummary(
     (async () => [
-      { fund: 'union', opening: 4396.52, income: 0.1 + 0.2, expense: 100 },
-      { fund: 'faza', opening: 45067.89, income: 0, expense: 0 },
+      { fund: 'union', currency: 'TRY', opening: 4396.52, income: 0.1 + 0.2, expense: 100 },
+      { fund: 'union', currency: 'USD', opening: 20, income: 5, expense: 0 },
+      { fund: 'faza', currency: 'TRY', opening: 45067.89, income: 0, expense: 0 },
     ]) as unknown as typeof query,
     2,
   );
   assert.equal(summary[0].balance, 4296.82);
   assert.equal(summary[0].income, 0.3);
-  assert.equal(summary[1].label, 'صندوق فزعة');
+  assert.equal(summary[1].currency, 'USD');
+  assert.equal(summary[1].balance, 25);
+  assert.equal(summary[2].label, 'صندوق فزعة');
   assert.equal(roundMoney(1.005 + 1.005), 2.01);
 });
 
 test('five budgets, and the combined total leaves out صندوق فزعة', () => {
   assert.deepEqual(FUND_IDS, ['subs', 'union', 'dhiyazan', 'aram', 'faza']);
-  const fund = (id: (typeof FUND_IDS)[number], balance: number) => ({
+  const fund = (id: (typeof FUND_IDS)[number], balance: number, currency: 'TRY' | 'USD' = 'TRY') => ({
     fund: id,
     label: id,
+    currency,
     opening: balance,
     income: 0.1,
     expense: 0.2,
     balance,
   });
-  const total = combineFunds([
+  const funds = [
     fund('subs', 100),
     fund('union', 4296.82),
+    fund('union', 300, 'USD'),
     fund('dhiyazan', 0.1),
     fund('aram', 0.2),
+    fund('aram', 25.5, 'USD'),
     fund('faza', 45067.89),
-  ]);
+    fund('faza', 999, 'USD'),
+  ];
+  const total = combineFunds(funds, 'TRY');
   assert.equal(total.balance, 4397.12);
   assert.equal(total.income, 0.4);
   assert.equal(total.expense, 0.8);
+  // Dollars are totalled apart, never added to lira, and صندوق فزعة stays out.
+  assert.equal(combineFunds(funds, 'USD').balance, 325.5);
 });
