@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowUpLeft, ClipboardCheck, Eye, EyeOff, Files, LoaderCircle, Vote } from 'lucide-react';
 import { Brand } from '../../components/ui/Brand';
+import { BrandPattern } from '../../components/ui/BrandPattern';
 import { api, json } from '../../lib/api';
 import type { User } from '../../types';
 
@@ -95,7 +96,7 @@ export function LegacyLoginScreen({
         <footer>اتحاد الطلاب اليمنيين في سكاريا</footer>
       </section>
       <section className="login-story">
-        <div className="story-lines" aria-hidden="true" />
+        <BrandPattern />
         <div className="story-content">
           <h2>
             جهودنا تلتقي.

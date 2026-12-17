@@ -5,12 +5,24 @@ Primary tasks: find a committee document, review a proposal, and take part in a 
 
 ## Visual direction
 
-Union red #a52c38, deep slate #202b3b, paper white #ffffff, cool canvas #f5f7fa,
-muted ink #657387, and approval green #23735c. Use Noto Sans Arabic for readable
-Arabic interface text. Strong heading weights, tabular numerals, quiet body text.
+Follows the YÖDT (Yemeni Students Union in Turkey) brand guide, Sakarya branch.
+Colours, used 60-30-10: neutral surfaces (white #ffffff, canvas #f8f7f7, guide grey
+#e3e3e3) for 60 %, warm black #20181a for text and details for 30 %, brand red
+#be151b for actions and highlights for 10 %. Maroon #68191d (deep #4e1215) is kept
+for large brand areas: the sign-in panel and the vote card. Approval green #23735c
+and the amber status colours keep their meaning. Every grey has the black's faint
+warmth; no cool slate.
+Type: the guide's typeface is GE SS Two, a paid Boutros font. Until the union buys a
+web licence, Tajawal (OFL, self-hosted through @fontsource/tajawal) stands in; the
+swap is the `--font` token in src/styles/base.css. No negative letter-spacing on
+Arabic. Strong heading weights, tabular numerals, quiet body text.
+Brand details: page titles sit under a short red bar; maroon areas carry the
+BrandPattern (the logo's book with its ribbon, vertical bars, a diamond, one shade
+darker than the maroon) and end with a thin red rule. The Sakarya branch logo is
+used as supplied (never redrawn, recoloured or squashed), sized by height.
 Right-aligned content; the right sidebar anchors the workspace. The top bar
 contains search and identity. A compact overview leads into a document table and
-an upcoming-events rail. The union logo is retained.
+an upcoming-events rail.
 
 ```
 | identity and search                         | union identity |

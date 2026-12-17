@@ -33,7 +33,7 @@
   display: block;
   height: 10px;
   border-radius: 999px;
-  background: #e9edf3;
+  background: #eeeeee;
   overflow: hidden;
 }
 .usage-track i {
@@ -106,10 +106,10 @@
   display: flex;
   gap: 14px;
   padding: 14px 16px;
-  border: 1px solid #f0b8bd;
+  border: 1px solid #f0b8b9;
   border-radius: 10px;
-  background: #fdf1f2;
-  color: #7d1f29;
+  background: #fdf1f1;
+  color: #7d1f21;
 }
 .danger-zone svg {
   flex: none;
@@ -123,7 +123,7 @@
 }
 .danger-icon:hover:not(:disabled) {
   color: var(--red);
-  background: #fdf1f2;
+  background: #fdf1f1;
 }
 
 /* Panel headers (title + filter + action) wrap instead of squeezing on small screens. */

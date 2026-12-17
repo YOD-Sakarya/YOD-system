@@ -13,6 +13,7 @@ import {
   Vote,
 } from 'lucide-react';
 import { Brand } from '../../components/ui/Brand';
+import { BrandPattern } from '../../components/ui/BrandPattern';
 import { api } from '../../lib/api';
 import { getNeonAuth, requestActivation } from '../../lib/auth';
 import type { User } from '../../types';
@@ -389,7 +390,7 @@ export function NeonAuthScreen({ onLogin, onPreview, initialError }: Omit<AuthEn
         <footer>اتحاد الطلاب اليمنيين في سكاريا</footer>
       </section>
       <section className="login-story">
-        <div className="story-lines" aria-hidden="true" />
+        <BrandPattern />
         <div className="story-content">
           <h2>
             جهودنا تلتقي.

@@ -17,6 +17,7 @@
     "auth:setup": "tsx server/setup-neon-auth.ts"
   },
   "dependencies": {
+    "@fontsource/tajawal": "^5.3.1",
     "@neon/auth": "^0.8.2",
     "cloudinary": "^2.7.0",
     "cookie-parser": "^1.4.7",

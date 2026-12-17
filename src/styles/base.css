@@ -1,15 +1,22 @@
-/* Design tokens, document defaults and focus styles. */
+/* Design tokens, document defaults and focus styles. Colours follow the YÖDT brand guide (60-30-10: neutral grey and
+   white surfaces, warm black text, brand red for actions); maroon is the guide's secondary red for large brand areas. */
 :root {
-  font-family: 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
-  color: #202b3b;
-  background: #f5f7fa;
+  /* The guide's typeface is GE SS Two. Until the union has a web licence for it, Tajawal (OFL) stands in: to switch,
+     add GE SS Two's @font-face rules and put it first here. */
+  --font: 'Tajawal', Tahoma, Arial, sans-serif;
+  font-family: var(--font);
+  color: #20181a;
+  background: #f8f7f7;
   font-synthesis: none;
-  --red: #a52c38;
-  --red-hover: #8a202b;
-  --ink: #202b3b;
-  --muted: #657387;
-  --line: #e8ecf1;
-  --canvas: #f5f7fa;
+  --red: #be151b;
+  --red-hover: #9a1015;
+  --maroon: #68191d;
+  --maroon-deep: #4e1215;
+  --ink: #20181a;
+  --muted: #797373;
+  --line: #ebe9e9;
+  --grey: #e3e3e3;
+  --canvas: #f8f7f7;
   --white: #fff;
   --green: #23735c;
   font-size: 17px;
@@ -56,13 +63,13 @@ textarea {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 3px solid #a52c3880;
+  outline: 3px solid #be151b80;
   outline-offset: 3px;
 }
 input:focus,
 select:focus,
 textarea:focus {
-  outline: 2px solid #a52c3860;
+  outline: 2px solid #be151b60;
   border-color: var(--red);
 }
 input,
@@ -88,7 +95,6 @@ h1 {
   font-size: 28px;
   font-weight: 750;
   line-height: 1.5;
-  letter-spacing: -0.8px;
 }
 h2 {
   font-size: 19px;

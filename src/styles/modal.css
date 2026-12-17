@@ -1,6 +1,6 @@
 /* Dialogs and the forms inside them. */
 .modal {
-  border: 1px solid #e2e7ee;
+  border: 1px solid #e9e7e7;
   border-radius: 12px;
   padding: 0;
   width: min(520px, calc(100% - 32px));
@@ -16,7 +16,7 @@
   width: min(700px, calc(100% - 32px));
 }
 .modal::backdrop {
-  background: #1b293d66;
+  background: #2e2a2a66;
   backdrop-filter: blur(3px);
 }
 .modal > header {
@@ -54,7 +54,7 @@
 }
 .upload-zone {
   padding: 26px 15px;
-  border: 1px dashed #cdd6e2;
+  border: 1px dashed #d8d7d7;
   border-radius: 7px;
   align-items: center !important;
   background: #f8fafc;
@@ -63,7 +63,7 @@
   position: relative;
 }
 .upload-zone > svg {
-  color: #9faabb;
+  color: #afabab;
   margin-bottom: 7px;
 }
 .upload-zone > strong {
@@ -73,7 +73,7 @@
 }
 .upload-zone > span {
   font-size: 12px;
-  color: #9aa5b5;
+  color: #aaa5a5;
   font-weight: 400;
 }
 .upload-zone input {
@@ -105,12 +105,12 @@
   margin: 0;
   padding: 20px;
   background: #f7f9fc;
-  border: 1px solid #edf0f5;
+  border: 1px solid #f1f1f1;
   border-radius: 7px;
 }
 .details-grid dt {
   font-size: 12px;
-  color: #8c97a7;
+  color: #9c9797;
 }
 .details-grid dd {
   font-size: 14px;
@@ -144,7 +144,7 @@
   align-items: flex-start;
   gap: 11px;
   padding: 15px 0;
-  border-bottom: 1px solid #edf0f5;
+  border-bottom: 1px solid #f1f1f1;
 }
 .review-row > div {
   flex: 1;
@@ -155,13 +155,13 @@
 }
 .review-row small {
   font-size: 11px;
-  color: #8e99a9;
+  color: #9e9999;
   display: block;
   margin-top: 4px;
 }
 .review-row p {
   font-size: 13px;
-  color: #6c7b90;
+  color: #817b7b;
   margin-top: 7px;
   white-space: pre-wrap;
 }
@@ -171,8 +171,8 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #f3f5f8;
-  border: 1px solid #e3e8ef;
+  background: #f6f5f5;
+  border: 1px solid #eae8e8;
   margin-top: 2px;
 }
 .review-check.done {
@@ -183,13 +183,13 @@
 .review-check > span {
   width: 5px;
   height: 5px;
-  background: #c2cbd8;
+  background: #cecccc;
   border-radius: 50%;
 }
 .review-form {
   background: #f8fafc;
   padding: 20px;
-  border: 1px solid #e5ebf2;
+  border: 1px solid #ecebeb;
   border-radius: 8px;
   margin-top: 20px;
 }
@@ -200,13 +200,13 @@
   align-self: flex-start;
 }
 .delete-confirm {
-  border: 1px solid #efccd2;
-  background: #fff4f5;
+  border: 1px solid #efcccd;
+  background: #fff4f4;
   padding: 17px;
   border-radius: 7px;
   font-size: 13px;
   margin-top: 20px;
-  color: #97313f;
+  color: #9b2d30;
 }
 .delete-confirm p {
   margin-bottom: 14px;
@@ -230,7 +230,7 @@
 .option-fields legend {
   font-size: 13px;
   font-weight: 600;
-  color: #4d5a6d;
+  color: #5f5b5b;
   margin-bottom: 8px;
 }
 .option-fields > div {
@@ -268,15 +268,15 @@
   margin-bottom: 10px;
 }
 .ballot-options > label {
-  border: 1px solid #dfe5ee;
+  border: 1px solid #e7e6e6;
   background: #fff;
   border-radius: 7px;
   padding: 13px;
   cursor: pointer;
 }
 .ballot-options > label.selected {
-  border-color: #b26875;
-  background: #fffafb;
+  border-color: #b2686a;
+  background: #fffafa;
 }
 .option-top {
   display: flex;
@@ -297,7 +297,7 @@
 }
 .result-track {
   height: 4px;
-  background: #edf0f5;
+  background: #f1f1f1;
   display: block;
   margin-top: 13px;
   border-radius: 3px;
@@ -306,7 +306,7 @@
 .result-track i {
   display: block;
   height: 100%;
-  background: #b17280;
+  background: #b17274;
 }
 .ballot-options ~ .primary {
   margin-top: 17px;

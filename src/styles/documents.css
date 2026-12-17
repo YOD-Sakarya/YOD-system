@@ -14,18 +14,18 @@
 }
 .document-table th {
   font-size: 11px;
-  color: #8b95a5;
+  color: #9b9596;
   font-weight: 550;
   padding: 11px 15px;
   background: #fafbfd;
-  border-block: 1px solid #edf0f5;
+  border-block: 1px solid #f1f1f1;
 }
 .document-table th:first-child {
   padding-right: 22px;
 }
 .document-table td {
   padding: 18px 15px;
-  border-bottom: 1px solid #f0f2f6;
+  border-bottom: 1px solid #f3f3f3;
 }
 .document-table tbody tr:last-child td {
   border-bottom: 0;
@@ -64,22 +64,22 @@
   align-items: center;
   gap: 5px;
   font-size: 11px;
-  color: #939dab;
+  color: #a19d9d;
   margin-top: 5px;
 }
 .dot-separator {
   width: 3px;
   height: 3px;
   border-radius: 50%;
-  background: #acb5c3;
+  background: #b9b6b6;
 }
 .file-icon {
   width: 33px;
   height: 39px;
-  border: 1px solid #ecdae0;
+  border: 1px solid #ecdada;
   border-radius: 6px;
-  background: #fbf1f3;
-  color: #b26b79;
+  background: #fbf1f1;
+  color: #b26b6d;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -87,15 +87,15 @@
 .file-2 {
   border-color: #dee7f1;
   background: #f1f6fc;
-  color: #7b9dbf;
+  color: #9f9b9b;
 }
 .file-4 {
-  border-color: #e0e5ee;
-  background: #f3f5f9;
-  color: #8794a9;
+  border-color: #e8e6e6;
+  background: #f6f6f6;
+  color: #9b9596;
 }
 .file-5 {
-  border-color: #e4dfef;
+  border-color: #e8e6e6;
   background: #f5f2fa;
   color: #9c8ab8;
 }
@@ -108,7 +108,7 @@
   display: flex;
   gap: 7px;
   align-items: center;
-  color: #768195;
+  color: #898283;
 }
 .committee-cell .committee-dot {
   width: 5px;
@@ -136,14 +136,14 @@
   border-color: #f4e9cd;
 }
 .status.danger {
-  color: #a34b57;
-  background: #fbeef0;
-  border-color: #f0dce0;
+  color: #a34b4d;
+  background: #fbeeee;
+  border-color: #f0dcdc;
 }
 .status.neutral {
-  color: #7e8999;
-  background: #f3f5f8;
-  border-color: #e9edf3;
+  color: #8e8989;
+  background: #f6f5f5;
+  border-color: #eeeeee;
 }
 .review-progress {
   display: flex;
@@ -158,7 +158,7 @@
 .review-progress i {
   width: 6px;
   height: 6px;
-  border: 1px solid #d8dfe8;
+  border: 1px solid #e1dfdf;
   border-radius: 50%;
   background: #fff;
 }
@@ -168,7 +168,7 @@
 }
 .review-progress small {
   font-size: 11px;
-  color: #9aa3b0;
+  color: #a7a3a3;
   direction: ltr;
 }
 .empty {
@@ -180,16 +180,16 @@
   display: inline-flex;
   width: 60px;
   height: 60px;
-  background: #f5f7fa;
+  background: #f8f7f7;
   align-items: center;
   justify-content: center;
   border-radius: 14px;
   margin-bottom: 15px;
-  color: #9aa7b9;
+  color: #aca7a7;
 }
 .empty h3 {
   font-size: 17px;
-  color: #536175;
+  color: #666262;
 }
 .empty p {
   font-size: 13px;
@@ -229,7 +229,7 @@
 .document-tabs button span {
   margin-right: 7px;
   padding: 1px 6px;
-  background: #f6ecef;
+  background: #f6ecec;
   border-radius: 4px;
   font-size: 12px;
 }
@@ -240,11 +240,11 @@
   padding: 18px 22px;
 }
 .filters select {
-  border: 1px solid #e1e6ee;
+  border: 1px solid #e8e7e7;
   background: white;
   padding: 7px 9px;
   border-radius: 6px;
-  color: #718095;
+  color: #868080;
   font-size: 12px;
   max-width: 160px;
   min-height: 36px;
@@ -253,12 +253,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid #e1e6ee;
+  border: 1px solid #e8e7e7;
   border-radius: 6px;
   padding: 7px 10px;
   margin-left: auto;
   min-height: 36px;
-  color: #9aa5b4;
+  color: #a9a5a5;
   width: 270px;
 }
 .table-search input {
@@ -273,7 +273,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 15px 22px;
-  color: #8994a5;
+  color: #9a9495;
   font-size: 12px;
 }
 .table-pagination > div {
@@ -286,8 +286,8 @@
   gap: 12px;
   align-items: center;
   background: #eef3f9;
-  border: 1px solid #e0e8f1;
-  color: #6b809c;
+  border: 1px solid #e9e8e8;
+  color: #878081;
   padding: 15px 20px;
   margin-bottom: 20px;
   border-radius: 7px;

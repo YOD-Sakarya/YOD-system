@@ -118,7 +118,7 @@
   .sidebar-scrim {
     position: fixed;
     inset: 0;
-    background: #202b3b66;
+    background: #20181a66;
     z-index: 29;
   }
   .main-shell {
