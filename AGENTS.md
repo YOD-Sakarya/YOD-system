@@ -313,6 +313,10 @@ column also holds `!neon-managed:` / `!neon-temporary:` markers (Better Auth sea
   opening is one row per year and budget with `Amount` (lira) and `AmountUsd` (dollars). Nothing is converted and the two
   are never added together; student subscriptions are lira only (a dollar entry or opening there is 400).
   `budgetSummary` returns one row per budget and currency (none for subs in dollars).
+- **No overdraft.** A budget never goes below zero in either currency: spending more than is left, raising or moving an
+  expense, or moving/deleting an income that was already spent is refused (400, the message says what is left;
+  `overdraftMessage`, `refuseOverdraft`). Income and changes that do not lower a balance are always allowed. The check and
+  the write run in one transaction under a per-year advisory lock (`budget:<cycleId>`). Opening balances are not limited.
 - **Combined total** at the top of the budget page: every budget except صندوق فزعة (`SHARED_FUNDS`, `combineFunds`),
   one row per currency.
 - **Student subscriptions take only named payments:** the server refuses any typed entry in `subs` (400) and the entry

@@ -351,15 +351,21 @@
   font-size: 22px;
 }
 /* Five budgets with their balances do not fit one line on narrow screens. */
+/* The budget tabs and the currency switch are two separate rows: each takes its own line, with room between them. */
 .segmented.fund-tabs {
+  display: flex;
   flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 14px;
 }
 .segmented.fund-tabs b + b {
   margin-inline-start: 6px;
 }
 .segmented.currency-tabs {
+  display: flex;
   width: fit-content;
-  margin-bottom: 18px;
+  margin-bottom: 22px;
 }
 .muted-note {
   font-size: 11px;

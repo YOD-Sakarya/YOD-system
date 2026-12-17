@@ -126,6 +126,20 @@ export function combineFunds(funds: FundSummary[], currency: Currency, include: 
   return { opening: sum('opening'), income: sum('income'), expense: sum('expense'), balance: sum('balance') };
 }
 
+/**
+ * A budget may never go below zero in either currency: spending more than is left, or removing or moving an income it
+ * has already spent, is refused. A change that does not lower the balance is always allowed (also when an opening
+ * balance was typed below zero). Returns the Arabic refusal, or null when the change is fine.
+ */
+export function overdraftMessage(label: string, currency: Currency, before: number, after: number): string | null {
+  const left = roundMoney(before);
+  const result = roundMoney(after);
+  if (result >= 0 || result >= left) return null;
+  const format = (value: number) =>
+    `${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(value)} ${CURRENCIES[currency]}`;
+  return `الرصيد لا يكفي: المتبقي في ${label} ${format(left)}، وهذه العملية تجعله ${format(result)}.`;
+}
+
 /** Opening balance, income, spending and what is left, for every budget of one cycle, in each currency. */
 export async function budgetSummary(query: typeof databaseQuery, cycleId: number): Promise<FundSummary[]> {
   const rows = await query(

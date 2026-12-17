@@ -34,16 +34,24 @@ type Call = { sql: string; values: unknown[] };
 async function withActor(
   user: Actor,
   run: (base: string, calls: Call[]) => Promise<void>,
-  handler: (sql: string) => unknown[] = () => [],
+  handler: (sql: string, values: unknown[]) => unknown[] = () => [],
   tx?: typeof transaction,
 ) {
   const calls: Call[] = [];
   const database = (async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
     if (sql.includes('WHERE u."UserId"=$1')) return [{ ...user, passwordHash: storedHash }];
-    return handler(sql);
+    return handler(sql, values);
   }) as unknown as typeof query;
-  const server = createApp({ authProvider: 'legacy', query: database, ...(tx ? { transaction: tx } : {}) }).listen(
+  // Without a scripted transaction, a transaction's client sends its statements to the same fake database.
+  const viaDatabase = (async (work: (client: unknown) => unknown) =>
+    work({
+      query: async (sql: string, values: unknown[] = []) => {
+        const rows = (await database(sql, values)) as unknown[];
+        return { rows, rowCount: rows.length };
+      },
+    })) as unknown as typeof transaction;
+  const server = createApp({ authProvider: 'legacy', query: database, transaction: tx ?? viaDatabase }).listen(
     0,
     '127.0.0.1',
   );
@@ -61,6 +69,7 @@ const budgetHandler = (sql: string) => {
   if (sql.includes('FROM "Cycles" WHERE "IsCurrent"')) return [{ id: 2 }];
   if (sql.includes('SELECT "Name" AS name FROM "Cycles"')) return [{ name: '2026/2027' }];
   if (sql.includes('INSERT INTO "BudgetTransactions"')) return [{ id: 9 }];
+  if (sql.includes('AS balance')) return [{ balance: 1000000 }];
   return [];
 };
 const entry = {
@@ -219,6 +228,7 @@ const editHandler =
     if (sql.includes('FROM "BudgetTransactions" WHERE "TransactionId"')) return [row];
     if (sql.includes('FROM "SubscriptionPayments" WHERE "BudgetTransactionId"'))
       return linked ? [{ '?column?': 1 }] : [];
+    if (sql.includes('AS balance')) return [{ balance: 1000000 }];
     return [];
   };
 const storedEntry = {
@@ -438,4 +448,59 @@ test('five budgets, and the combined total leaves out صندوق فزعة', () =
   assert.equal(total.expense, 0.8);
   // Dollars are totalled apart, never added to lira, and صندوق فزعة stays out.
   assert.equal(combineFunds(funds, 'USD').balance, 325.5);
+});
+
+test('a budget never goes below zero, in lira or in dollars', async () => {
+  // What is left in each budget and currency, leaving out the entry being changed.
+  const left: Record<string, number> = { 'union:TRY': 5000, 'union:USD': 40, 'aram:TRY': 0 };
+  let stored: Record<string, unknown> = {};
+  await withActor(
+    finance,
+    async (base, calls) => {
+      const send = (method: string, path: string, body?: object) =>
+        fetch(base + '/api/budget/transactions' + path, {
+          method,
+          headers: { Cookie: cookieFor(finance), Origin: base, 'Content-Type': 'application/json' },
+          body: body && JSON.stringify(body),
+        });
+      const spend = { ...entry, kind: 'expense', category: 'أنشطة' };
+      const writes = () =>
+        calls.filter(call =>
+          /INSERT INTO "BudgetTransactions"|UPDATE "BudgetTransactions"|DELETE FROM "BudgetTransactions"/.test(
+            call.sql,
+          ),
+        ).length;
+      // 6,000 ₺ from 5,000 ₺ is refused, with what is left in the message; 5,000 ₺ exactly is fine.
+      const refused = await send('POST', '', { ...spend, amount: 6000 });
+      assert.equal(refused.status, 400);
+      assert.match((await refused.json()).message, /الرصيد لا يكفي.*5,000\.00 ₺/);
+      assert.equal(writes(), 0);
+      assert.equal((await send('POST', '', { ...spend, amount: 5000 })).status, 201);
+      // The same in dollars, which are counted on their own.
+      assert.equal((await send('POST', '', { ...spend, currency: 'USD', amount: 40.01 })).status, 400);
+      assert.equal((await send('POST', '', { ...spend, currency: 'USD', amount: 40 })).status, 201);
+      // Income is always allowed.
+      assert.equal((await send('POST', '', { ...entry, fund: 'aram', amount: 10 })).status, 201);
+      // Raising a stored 100 ₺ expense to 6,000 ₺ (5,000 ₺ left without it) is refused; 5,100 ₺ is fine.
+      stored = { cycleId: 2, fund: 'union', currency: 'TRY', kind: 'expense', amount: 100, category: 'أنشطة' };
+      assert.equal((await send('PUT', '/5', { ...spend, amount: 6000 })).status, 400);
+      assert.equal((await send('PUT', '/5', { ...spend, amount: 5000 })).status, 200);
+      // Moving a spent income out of the budget, or deleting it, would leave its budget below zero.
+      left['aram:TRY'] = -50;
+      stored = { cycleId: 2, fund: 'aram', currency: 'TRY', kind: 'income', amount: 100, category: 'دعم' };
+      assert.equal((await send('PUT', '/5', { ...entry, fund: 'union' })).status, 400);
+      const before = writes();
+      assert.equal((await send('DELETE', '/5')).status, 400);
+      assert.equal(writes(), before);
+      // The checks run under a lock for the year, so two entries saved together cannot both pass.
+      assert.ok(calls.some(call => call.sql.includes('pg_advisory_xact_lock') && call.values[0] === 'budget:2'));
+    },
+    (sql: string, values: unknown[]) => {
+      if (sql.includes('FROM "Cycles" WHERE "IsCurrent"')) return [{ id: 2 }];
+      if (sql.includes('INSERT INTO "BudgetTransactions"')) return [{ id: 9 }];
+      if (sql.includes('AS balance')) return [{ balance: left[`${values[1]}:${values[2]}`] ?? 0 }];
+      if (sql.includes('FROM "BudgetTransactions" WHERE "TransactionId"')) return [stored];
+      return [];
+    },
+  );
 });
