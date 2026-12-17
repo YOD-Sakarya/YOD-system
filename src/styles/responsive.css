@@ -679,6 +679,15 @@
 }
 /* Phones: document rows become cards instead of a sideways-scrolling table. */
 @media (max-width: 600px) {
+  .budget-total {
+    padding: 16px;
+  }
+  .budget-total dl {
+    margin-inline-start: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
   /* Only the document list turns into cards; other tables (users, years) keep scrolling sideways inside their box. */
   .table-scroll.cards-scroll {
     overflow: visible;

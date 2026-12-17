@@ -1,6 +1,6 @@
 import { pool } from './db.js';
 import { auditIndexSql, auditLogsSql } from './services/audit.js';
-import { budgetTablesSql } from './services/budget.js';
+import { budgetDataUpgradeSql, budgetTablesSql } from './services/budget.js';
 import { subscriptionTablesSql } from './services/subscriptions.js';
 import { authRevocationsSql } from './services/authSchema.js';
 
@@ -32,10 +32,12 @@ try {
   // Activity log (who did what); read by the developer in the admin console.
   await client.query(auditLogsSql);
   await client.query(auditIndexSql);
-  // Budgets (union treasury and صندوق فزعة) per yearly cycle.
+  // Budgets (student subscriptions, union treasury, ذي يزن, ارم and صندوق فزعة) per yearly cycle.
   for (const statement of budgetTablesSql) await client.query(statement);
   // Student subscriptions (each payment also creates a treasury income line).
   for (const statement of subscriptionTablesSql) await client.query(statement);
+  // Five budgets: rename the treasury's advertising subscriptions and move student payment lines to their own budget.
+  for (const statement of budgetDataUpgradeSql) await client.query(statement);
 
   await client.query(`CREATE TABLE IF NOT EXISTS "Cycles" (
     "CycleId" SERIAL PRIMARY KEY,

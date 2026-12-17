@@ -6,7 +6,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import type { query, transaction } from './db.js';
 import { canManageBudget, canViewBudget, DEVELOPER_ROLE_ID, sessionVersion, type Actor } from './security.js';
-import { budgetSummary, roundMoney } from './services/budget.js';
+import { budgetSummary, combineFunds, FUND_IDS, roundMoney } from './services/budget.js';
 
 const storedHash = 'stored-password-hash';
 const actor = (userId: number, roleId: number): Actor => ({
@@ -67,7 +67,7 @@ const entry = {
   fund: 'union',
   kind: 'income',
   amount: 150.5,
-  category: 'اشتراكات',
+  category: 'اشتراكات إعلانية',
   description: '',
   txDate: '2026-11-01',
 };
@@ -124,24 +124,26 @@ test('only the financial officer records money; the developer and others are ref
         assert.equal(add.status, 403);
         const remove = await fetch(base + '/api/budget/transactions/5', { method: 'DELETE', headers });
         assert.equal(remove.status, 403);
-        assert.equal(calls.filter(call => /INSERT INTO "Budget|DELETE FROM "Budget/.test(call.sql)).length, 0);
+        const edit = await fetch(base + '/api/budget/transactions/5', {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify(entry),
+        });
+        assert.equal(edit.status, 403);
+        const opening = await fetch(base + '/api/budget/opening', {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ fund: 'aram', amount: 5 }),
+        });
+        assert.equal(opening.status, 403);
+        assert.equal(
+          calls.filter(call => /INSERT INTO "Budget|DELETE FROM "Budget|UPDATE "Budget/.test(call.sql)).length,
+          0,
+        );
       },
       budgetHandler,
     );
   }
-  // Nobody, the developer included, can change opening balances after the year was created.
-  await withActor(
-    developer,
-    async base => {
-      const response = await fetch(base + '/api/budget/opening', {
-        method: 'PUT',
-        headers: { Cookie: cookieFor(developer), Origin: base, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ union: 1, faza: 2 }),
-      });
-      assert.equal(response.status, 404);
-    },
-    budgetHandler,
-  );
 });
 
 test('the financial officer adds an entry; categories, dates and amounts are validated', async () => {
@@ -159,12 +161,22 @@ test('the financial officer adds an entry; categories, dates and amounts are val
       assert.equal(calls.filter(call => call.sql.includes('INSERT INTO "BudgetTransactions"')).length, 0);
       assert.equal((await post(entry)).status, 201);
       const insert = calls.find(call => call.sql.includes('INSERT INTO "BudgetTransactions"'));
-      assert.deepEqual(insert?.values.slice(0, 7), [2, 'union', 'income', 150.5, 'اشتراكات', '', '2026-11-01']);
+      assert.deepEqual(insert?.values.slice(0, 7), [2, 'union', 'income', 150.5, 'اشتراكات إعلانية', '', '2026-11-01']);
       assert.equal(insert?.values[7], null); // no attachment
       assert.equal(insert?.values[8], finance.userId);
       assert.ok(calls.some(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.add'));
       // Spending uses its own list, which includes «أخرى».
       assert.equal((await post({ ...entry, kind: 'expense', category: 'أخرى' })).status, 201);
+      // The three newer budgets accept entries too.
+      for (const fund of ['dhiyazan', 'aram']) assert.equal((await post({ ...entry, fund })).status, 201);
+      // The student subscriptions budget only takes named student payments (from the subscriptions page).
+      const inserts = () => calls.filter(call => call.sql.includes('INSERT INTO "BudgetTransactions"')).length;
+      const before = inserts();
+      assert.equal((await post({ ...entry, fund: 'subs' })).status, 400);
+      assert.equal((await post({ ...entry, fund: 'subs', kind: 'expense', category: 'أخرى' })).status, 400);
+      assert.equal(inserts(), before);
+      // The old name «اشتراكات» is now «اشتراكات إعلانية»; student subscriptions come from their own page.
+      assert.equal((await post({ ...entry, category: 'اشتراكات' })).status, 400);
     },
     budgetHandler,
   );
@@ -184,6 +196,108 @@ test('entries of a finished year cannot be deleted', async () => {
       if (sql.includes('FROM "Cycles" WHERE "IsCurrent"')) return [{ id: 2 }];
       if (sql.includes('FROM "BudgetTransactions" WHERE "TransactionId"'))
         return [{ cycleId: 1, fund: 'union', kind: 'income', amount: 10, category: 'دعم', txDate: '2025-10-01' }];
+      return [];
+    },
+  );
+});
+
+const editHandler =
+  (row: Record<string, unknown>, linked = false) =>
+  (sql: string) => {
+    if (sql.includes('FROM "Cycles" WHERE "IsCurrent"')) return [{ id: 2 }];
+    if (sql.includes('FROM "BudgetTransactions" WHERE "TransactionId"')) return [row];
+    if (sql.includes('FROM "SubscriptionPayments" WHERE "BudgetTransactionId"'))
+      return linked ? [{ '?column?': 1 }] : [];
+    return [];
+  };
+const storedEntry = {
+  cycleId: 2,
+  fund: 'union',
+  kind: 'income',
+  amount: 100,
+  category: 'دعم',
+  description: '',
+  txDate: '2026-10-01',
+  filePath: 'https://example.invalid/receipt.pdf',
+};
+
+test('the financial officer edits any field of an entry; the receipt is kept unless replaced or removed', async () => {
+  await withActor(
+    finance,
+    async (base, calls) => {
+      const headers = { Cookie: cookieFor(finance), Origin: base, 'Content-Type': 'application/json' };
+      const put = (body: object) =>
+        fetch(base + '/api/budget/transactions/5', { method: 'PUT', headers, body: JSON.stringify(body) });
+      assert.equal((await put({ ...entry, category: 'مواصلات' })).status, 400);
+      assert.equal((await put({ ...entry, txDate: '2999-01-01' })).status, 400);
+      assert.equal((await put({ ...entry, fund: 'subs' })).status, 400); // student money comes only from payments
+      assert.equal(calls.filter(call => call.sql.includes('UPDATE "BudgetTransactions"')).length, 0);
+
+      const moved = { ...entry, fund: 'aram', kind: 'expense', amount: 75.25, category: 'ضيافة', description: 'قهوة' };
+      assert.equal((await put(moved)).status, 200);
+      const update = calls.find(call => call.sql.includes('UPDATE "BudgetTransactions"'));
+      assert.deepEqual(update?.values, [
+        5,
+        'aram',
+        'expense',
+        75.25,
+        'ضيافة',
+        'قهوة',
+        '2026-11-01',
+        storedEntry.filePath,
+        4,
+      ]);
+      const log = calls.find(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.edit');
+      assert.ok(log);
+      assert.equal(JSON.parse(String(log.values[7])).before.amount, 100);
+
+      assert.equal((await put({ ...entry, removeFile: 'true' })).status, 200);
+      const updates = calls.filter(call => call.sql.includes('UPDATE "BudgetTransactions"'));
+      assert.equal(updates.at(-1)?.values[7], null);
+    },
+    editHandler(storedEntry),
+  );
+});
+
+test('entries of a finished year and subscription lines cannot be edited from the budget page', async () => {
+  const attempt = async (row: Record<string, unknown>, linked: boolean, expected: number) =>
+    withActor(
+      finance,
+      async (base, calls) => {
+        const response = await fetch(base + '/api/budget/transactions/5', {
+          method: 'PUT',
+          headers: { Cookie: cookieFor(finance), Origin: base, 'Content-Type': 'application/json' },
+          body: JSON.stringify(entry),
+        });
+        assert.equal(response.status, expected);
+        assert.equal(calls.filter(call => call.sql.includes('UPDATE "BudgetTransactions"')).length, 0);
+      },
+      editHandler(row, linked),
+    );
+  await attempt({ ...storedEntry, cycleId: 1 }, false, 403);
+  await attempt(storedEntry, true, 409);
+});
+
+test('the financial officer sets the opening balance of any budget in the current year', async () => {
+  await withActor(
+    finance,
+    async (base, calls) => {
+      const headers = { Cookie: cookieFor(finance), Origin: base, 'Content-Type': 'application/json' };
+      const put = (body: object) =>
+        fetch(base + '/api/budget/opening', { method: 'PUT', headers, body: JSON.stringify(body) });
+      assert.equal((await put({ fund: 'other', amount: 1 })).status, 400);
+      assert.equal((await put({ fund: 'aram', amount: 1.234 })).status, 400);
+      assert.equal((await put({ fund: 'dhiyazan', amount: 1250.5 })).status, 200);
+      const upsert = calls.find(call => call.sql.includes('INSERT INTO "BudgetOpening"'));
+      assert.match(upsert!.sql, /ON CONFLICT/);
+      assert.deepEqual(upsert?.values, [2, 'dhiyazan', 1250.5]);
+      assert.ok(
+        calls.some(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'budget.opening'),
+      );
+    },
+    sql => {
+      if (sql.includes('FROM "Cycles" WHERE "IsCurrent"')) return [{ id: 2 }];
+      if (sql.includes('FROM "BudgetOpening"')) return [{ amount: 0 }];
       return [];
     },
   );
@@ -214,7 +328,7 @@ test('a year with financial records cannot be deleted by the developer', async (
   );
 });
 
-test('a new year needs both opening balances and stores them with the year', async () => {
+test('a new year stores an opening balance for each of the five budgets', async () => {
   const inserted: unknown[][] = [];
   const tx = (async (work: (client: unknown) => unknown) =>
     work({
@@ -232,16 +346,19 @@ test('a new year needs both opening balances and stores them with the year', asy
       const post = (body: object) =>
         fetch(base + '/api/cycles', { method: 'POST', headers, body: JSON.stringify(body) });
       assert.equal((await post({ name: '2027/2028', startDate: '2027-09-01' })).status, 400);
-      assert.equal((await post({ name: '2027/2028', startDate: '2027-09-01', openingUnion: 10 })).status, 400);
+      assert.equal((await post({ name: '2027/2028', startDate: '2027-09-01', openings: { union: 'x' } })).status, 400);
       const ok = await post({
         name: '2027/2028',
         startDate: '2027-09-01',
-        openingUnion: 4396.52,
-        openingFaza: 45067.89,
+        openings: { union: 4396.52, faza: 45067.89, aram: 10 },
       });
       assert.equal(ok.status, 201);
+      // Every budget gets a row; the ones left out start at zero.
       assert.deepEqual(inserted, [
+        [3, 'subs', 0],
         [3, 'union', 4396.52],
+        [3, 'dhiyazan', 0],
+        [3, 'aram', 10],
         [3, 'faza', 45067.89],
       ]);
     },
@@ -262,4 +379,26 @@ test('totals add opening and income, subtract spending and round to two decimals
   assert.equal(summary[0].income, 0.3);
   assert.equal(summary[1].label, 'صندوق فزعة');
   assert.equal(roundMoney(1.005 + 1.005), 2.01);
+});
+
+test('five budgets, and the combined total leaves out صندوق فزعة', () => {
+  assert.deepEqual(FUND_IDS, ['subs', 'union', 'dhiyazan', 'aram', 'faza']);
+  const fund = (id: (typeof FUND_IDS)[number], balance: number) => ({
+    fund: id,
+    label: id,
+    opening: balance,
+    income: 0.1,
+    expense: 0.2,
+    balance,
+  });
+  const total = combineFunds([
+    fund('subs', 100),
+    fund('union', 4296.82),
+    fund('dhiyazan', 0.1),
+    fund('aram', 0.2),
+    fund('faza', 45067.89),
+  ]);
+  assert.equal(total.balance, 4397.12);
+  assert.equal(total.income, 0.4);
+  assert.equal(total.expense, 0.8);
 });

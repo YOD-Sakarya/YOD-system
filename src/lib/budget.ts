@@ -1,9 +1,20 @@
 /** Mirrors server/services/budget.ts and the budget rules in server/security.ts. */
-export const FUNDS = { union: 'خزينة الاتحاد', faza: 'صندوق فزعة' } as const;
+export const FUNDS = {
+  subs: 'اشتراكات الطلاب',
+  union: 'خزينة الاتحاد',
+  dhiyazan: 'منصة ذي يزن',
+  aram: 'منصة ارم',
+  faza: 'صندوق فزعة',
+} as const;
 export type Fund = keyof typeof FUNDS;
 export const FUND_IDS = Object.keys(FUNDS) as Fund[];
+/** Budgets added together in the combined total: every fund except صندوق فزعة. */
+export const SHARED_FUNDS = FUND_IDS.filter(fund => fund !== 'faza');
+/** Budgets that take typed amounts: student subscriptions only take named student payments. */
+export const MANUAL_FUNDS = FUND_IDS.filter(fund => fund !== 'subs');
 
-export const INCOME_CATEGORIES = ['اشتراكات', 'إعلانات', 'دعم', 'أخرى'];
+/** Advertising subscriptions (union treasury); student subscriptions have their own budget. */
+export const INCOME_CATEGORIES = ['اشتراكات إعلانية', 'إعلانات', 'دعم', 'أخرى'];
 export const EXPENSE_CATEGORIES = ['أنشطة', 'مواصلات', 'ضيافة', 'مطبوعات', 'أخرى'];
 export type TransactionKind = 'income' | 'expense';
 export const categoriesFor = (kind: TransactionKind) => (kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES);
@@ -27,6 +38,14 @@ export type FundSummary = {
   expense: number;
   balance: number;
 };
+/** Adds up several budgets: the combined total on the budget page leaves out صندوق فزعة. */
+export function combineFunds(funds: FundSummary[], include: readonly Fund[] = SHARED_FUNDS) {
+  const picked = funds.filter(item => include.includes(item.fund));
+  const sum = (key: 'opening' | 'income' | 'expense' | 'balance') =>
+    Math.round(picked.reduce((total, item) => total + item[key], 0) * 100) / 100;
+  return { opening: sum('opening'), income: sum('income'), expense: sum('expense'), balance: sum('balance') };
+}
+
 export type BudgetTransaction = {
   id: number;
   fund: Fund;
@@ -38,6 +57,8 @@ export type BudgetTransaction = {
   createdAt: string;
   createdByName: string;
   hasAttachment: boolean;
+  /** Set once the financial officer has corrected the entry. */
+  updatedAt: string | null;
   /** Created by a student subscription: it is removed from the subscriptions page, not here. */
   fromSubscription: boolean;
 };

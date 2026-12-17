@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Download, LoaderCircle, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  Check,
+  Download,
+  Eye,
+  LoaderCircle,
+  Paperclip,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { Empty } from '../components/ui/Empty';
 import { PageHeading } from '../components/ui/PageHeading';
+import { OpeningForm } from '../features/budget/OpeningForm';
 import { PaymentForm } from '../features/subscriptions/PaymentForm';
 import { api } from '../lib/api';
 import { getAuthHeaders } from '../lib/auth';
@@ -13,11 +25,17 @@ import type { User } from '../types';
 
 type Props = { user: User; cycleId: number | null; onToast: (message: string) => void };
 
-/** Student subscriptions per quarter. The financial officer records payments; the others who may open it only look. */
+/**
+ * Student subscriptions per quarter, with their own budget (اشتراكات الطلاب) shown here rather than on the budget page.
+ * The financial officer records, edits and deletes payments and sets the budget's opening balance; the others who may
+ * open it only look.
+ */
 export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
   const [report, setReport] = useState<SubscriptionsReport | null>(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<SubscriptionPayment | null>(null);
+  const [editingOpening, setEditingOpening] = useState(false);
   const [removing, setRemoving] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('');
@@ -63,7 +81,7 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
     try {
       await api(`/subscriptions/payments/${payment.id}`, { method: 'DELETE' });
       setRemoving(null);
-      onToast('تم حذف الاشتراك وخصمه من خزينة الاتحاد.');
+      onToast('تم حذف الاشتراك وخصمه من ميزانية اشتراكات الطلاب.');
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر حذف الاشتراك.');
@@ -102,7 +120,7 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
     <>
       <PageHeading
         title="الاشتراكات"
-        description="اشتراكات الطلاب لكل ربع. كل اشتراك يُضاف تلقائيًا إلى خزينة الاتحاد."
+        description="اشتراكات الطلاب لكل ربع. كل اشتراك يُضاف تلقائيًا إلى ميزانية اشتراكات الطلاب."
         action={
           <div className="detail-actions">
             <button className="button secondary" onClick={() => void exportExcel()} disabled={busy || !report}>
@@ -131,6 +149,34 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
       )}
       {report && (
         <>
+          {report.budget && (
+            <div className="stats-grid">
+              {[
+                { icon: Paperclip, className: 'blue', value: report.budget.opening, label: 'الرصيد الافتتاحي' },
+                { icon: ArrowUpCircle, className: 'green', value: report.budget.income, label: 'إجمالي الاشتراكات' },
+                { icon: Eye, className: 'amber', value: report.budget.balance, label: 'الرصيد المتبقي' },
+              ].map(tile => (
+                <div className="stat" key={tile.label}>
+                  <span className={`stat-icon ${tile.className}`}>
+                    <tile.icon size={20} />
+                  </span>
+                  <span className="stat-value money-value">{money(tile.value)}</span>
+                  <strong>{tile.label}</strong>
+                  <small>
+                    ميزانية اشتراكات الطلاب
+                    {mayEdit && tile.label === 'الرصيد الافتتاحي' && (
+                      <>
+                        {' · '}
+                        <button type="button" className="text-link" onClick={() => setEditingOpening(true)}>
+                          تعديل
+                        </button>
+                      </>
+                    )}
+                  </small>
+                </div>
+              ))}
+            </div>
+          )}
           <section className="panel">
             <div className="panel-heading">
               <div>
@@ -200,7 +246,8 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
                   هل تريد حذف اشتراك {pending.studentName} ({quarterNames(pending.quarters)})؟
                 </strong>
                 <p>
-                  سيُحذف الاشتراك ويُخصم مبلغ {money(pending.amount)} من خزينة الاتحاد، لأنه أُضيف إليها عند التسجيل.
+                  سيُحذف الاشتراك ويُخصم مبلغ {money(pending.amount)} من ميزانية اشتراكات الطلاب، لأنه أُضيف إليها عند
+                  التسجيل.
                 </p>
                 <button className="button danger-solid" disabled={busy} onClick={() => void remove(pending)}>
                   نعم، احذف الاشتراك
@@ -222,7 +269,7 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
                       <th>المبلغ</th>
                       <th>سجّلها</th>
                       <th>
-                        <span className="sr-only">حذف</span>
+                        <span className="sr-only">إجراءات</span>
                       </th>
                     </tr>
                   </thead>
@@ -236,14 +283,24 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
                         <td>{payment.createdByName}</td>
                         <td>
                           {mayEdit && (
-                            <button
-                              className="icon-button danger-icon"
-                              aria-label="حذف الدفعة"
-                              title="حذف الدفعة"
-                              onClick={() => setRemoving(payment.id)}
-                            >
-                              <Trash2 size={17} />
-                            </button>
+                            <div className="detail-actions">
+                              <button
+                                className="icon-button"
+                                aria-label="تعديل الدفعة"
+                                title="تعديل الدفعة"
+                                onClick={() => setEditing(payment)}
+                              >
+                                <Pencil size={17} />
+                              </button>
+                              <button
+                                className="icon-button danger-icon"
+                                aria-label="حذف الدفعة"
+                                title="حذف الدفعة"
+                                onClick={() => setRemoving(payment.id)}
+                              >
+                                <Trash2 size={17} />
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -255,13 +312,30 @@ export function SubscriptionsPage({ user, cycleId, onToast }: Props) {
           </section>
         </>
       )}
-      {adding && report && (
+      {editingOpening && report?.budget && (
+        <OpeningForm
+          fund="subs"
+          current={report.budget.opening}
+          onClose={() => setEditingOpening(false)}
+          onSaved={async message => {
+            setEditingOpening(false);
+            onToast(message);
+            await load();
+          }}
+        />
+      )}
+      {(adding || editing) && report && (
         <PaymentForm
           students={report.students}
           payments={report.payments}
-          onClose={() => setAdding(false)}
+          payment={editing ?? undefined}
+          onClose={() => {
+            setAdding(false);
+            setEditing(null);
+          }}
           onSaved={async message => {
             setAdding(false);
+            setEditing(null);
             onToast(message);
             await load();
           }}

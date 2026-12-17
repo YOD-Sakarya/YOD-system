@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppContext } from '../http/context.js';
 import { fail, id } from '../http/errors.js';
 import { requireDeveloper } from '../http/requireDeveloper.js';
-import { roundMoney } from '../services/budget.js';
+import { FUND_IDS, roundMoney, type Fund } from '../services/budget.js';
 import { deleteCloudFiles } from '../services/storage.js';
 
 const deleteCycleSchema = z.object({ confirm: z.string() });
@@ -11,8 +11,12 @@ const newCycleSchema = z.object({
   name: z.string().trim().min(3).max(40),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   // What is left in each budget when the year starts (the developer is reminded of last year's closing balance).
-  openingUnion: z.number().finite().min(-1e9).max(1e9),
-  openingFaza: z.number().finite().min(-1e9).max(1e9),
+  openings: z.object(
+    Object.fromEntries(FUND_IDS.map(fund => [fund, z.number().finite().min(-1e9).max(1e9).default(0)])) as Record<
+      Fund,
+      z.ZodDefault<z.ZodNumber>
+    >,
+  ),
 });
 
 /**
@@ -53,10 +57,7 @@ export function cycleRoutes({ query, transaction, audit }: AppContext) {
         [body.name, body.startDate],
       );
       const newId = created.rows[0].id as number;
-      for (const [fund, amount] of [
-        ['union', body.openingUnion],
-        ['faza', body.openingFaza],
-      ] as const)
+      for (const [fund, amount] of Object.entries(body.openings))
         await client.query('INSERT INTO "BudgetOpening" ("CycleId","Fund","Amount") VALUES ($1,$2,$3)', [
           newId,
           fund,

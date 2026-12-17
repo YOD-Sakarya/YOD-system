@@ -7,6 +7,8 @@ import { QUARTER_LABELS, type Student, type SubscriptionPayment } from '../../li
 type Props = {
   students: Student[];
   payments: SubscriptionPayment[];
+  /** When given, the form corrects this payment (and its budget line) instead of recording a new one. */
+  payment?: SubscriptionPayment;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 };
@@ -17,15 +19,17 @@ const today = () => {
 };
 const clean = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** Records a payment for a new or existing student, covering one to four quarters. */
-export function PaymentForm({ students, payments, onClose, onSaved }: Props) {
-  const [name, setName] = useState('');
-  const [quarters, setQuarters] = useState<number[]>([]);
+/** Records (or, with a payment, corrects) a payment for a new or existing student, covering one to four quarters. */
+export function PaymentForm({ students, payments, payment, onClose, onSaved }: Props) {
+  const [name, setName] = useState(payment?.studentName ?? '');
+  const [quarters, setQuarters] = useState<number[]>(payment?.quarters ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const existing = students.find(student => clean(student.name) === clean(name));
-  // Quarters this student already paid in the year can no longer be ticked.
-  const paid = new Set(payments.filter(p => existing && p.studentId === existing.id).flatMap(p => p.quarters));
+  // Quarters this student already paid in the year can no longer be ticked (the payment being edited does not count).
+  const paid = new Set(
+    payments.filter(p => existing && p.studentId === existing.id && p.id !== payment?.id).flatMap(p => p.quarters),
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,11 +38,15 @@ export function PaymentForm({ students, payments, onClose, onSaved }: Props) {
     setError('');
     const values = Object.fromEntries(new FormData(event.currentTarget));
     try {
-      await api('/subscriptions/payments', {
-        method: 'POST',
+      await api(payment ? `/subscriptions/payments/${payment.id}` : '/subscriptions/payments', {
+        method: payment ? 'PUT' : 'POST',
         body: json({ studentName: name, amount: Number(values.amount), paidAt: values.paidAt, quarters }),
       });
-      await onSaved('تم تسجيل الاشتراك وإضافته إلى خزينة الاتحاد.');
+      await onSaved(
+        payment
+          ? 'تم تعديل الاشتراك وميزانية اشتراكات الطلاب.'
+          : 'تم تسجيل الاشتراك وإضافته إلى ميزانية اشتراكات الطلاب.',
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذر حفظ الاشتراك.');
       setBusy(false);
@@ -46,7 +54,7 @@ export function PaymentForm({ students, payments, onClose, onSaved }: Props) {
   }
 
   return (
-    <Modal title="تسجيل اشتراك" onClose={onClose} busy={busy}>
+    <Modal title={payment ? 'تعديل اشتراك' : 'تسجيل اشتراك'} onClose={onClose} busy={busy}>
       <form className="form-stack modal-body" onSubmit={submit}>
         {error && (
           <p role="alert" className="form-error">
@@ -60,7 +68,7 @@ export function PaymentForm({ students, payments, onClose, onSaved }: Props) {
             value={name}
             onChange={event => {
               setName(event.target.value);
-              setQuarters([]);
+              if (!payment) setQuarters([]);
             }}
             required
             minLength={2}
@@ -117,11 +125,12 @@ export function PaymentForm({ students, payments, onClose, onSaved }: Props) {
               max="1000000000"
               required
               dir="ltr"
+              defaultValue={payment?.amount}
             />
           </label>
           <label>
             تاريخ الدفع
-            <input name="paidAt" type="date" required defaultValue={today()} max={today()} />
+            <input name="paidAt" type="date" required defaultValue={payment?.paidAt ?? today()} max={today()} />
           </label>
         </div>
         <div className="form-actions">

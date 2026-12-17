@@ -289,3 +289,57 @@
   white-space: nowrap;
   text-align: left;
 }
+
+/* Budget page: the combined total of every budget except صندوق فزعة, above the per-budget tabs. */
+.budget-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  padding: 20px 24px;
+  margin-bottom: 22px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid #637e9c;
+  border-radius: 9px;
+}
+.budget-total-main {
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+}
+.budget-total-main strong {
+  font-size: 15px;
+}
+.budget-total-main small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.budget-total dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0;
+  margin-inline-start: auto;
+}
+.budget-total dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.budget-total dd {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.budget-total dd.money-value {
+  font-size: 22px;
+}
+/* Five budgets with their balances do not fit one line on narrow screens. */
+.segmented.fund-tabs {
+  flex-wrap: wrap;
+}
+.muted-note {
+  font-size: 11px;
+  color: var(--muted);
+}

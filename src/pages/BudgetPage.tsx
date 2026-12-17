@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowDownCircle, ArrowUpCircle, Eye, LoaderCircle, Minus, Paperclip, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Eye,
+  GraduationCap,
+  Layers,
+  LoaderCircle,
+  Minus,
+  Paperclip,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { Empty } from '../components/ui/Empty';
 import { PageHeading } from '../components/ui/PageHeading';
+import { OpeningForm } from '../features/budget/OpeningForm';
 import { TransactionForm } from '../features/budget/TransactionForm';
+import { PaymentForm } from '../features/subscriptions/PaymentForm';
 import { api } from '../lib/api';
 import { getAuthHeaders, getAuthSettings } from '../lib/auth';
 import {
   canManageBudget,
+  combineFunds,
   FUND_IDS,
   FUNDS,
   money,
@@ -15,19 +30,27 @@ import {
   type Fund,
   type TransactionKind,
 } from '../lib/budget';
+import type { SubscriptionsReport } from '../lib/subscriptions';
 import type { User } from '../types';
 
 type Props = { user: User; cycleId: number | null; onToast: (message: string) => void };
 
 /**
- * The union's two budgets for the year being browsed. The financial officer adds or subtracts money (with an optional
- * receipt); everyone else who may open this page, the developer included, only looks.
+ * The union's five budgets for the year being browsed, with their combined total (all except صندوق فزعة) on top. On the
+ * student subscriptions tab the financial officer registers a named student's subscription (same form as the
+ * subscriptions page) instead of typing a bare amount. The
+ * financial officer adds, edits or deletes money (with an optional receipt) and corrects opening balances in the
+ * current year; everyone else who may open this page, the developer included, only looks.
  */
 export function BudgetPage({ user, cycleId, onToast }: Props) {
   const [report, setReport] = useState<BudgetReport | null>(null);
   const [error, setError] = useState('');
   const [fund, setFund] = useState<Fund>('union');
   const [adding, setAdding] = useState<TransactionKind | null>(null);
+  const [editing, setEditing] = useState<BudgetTransaction | null>(null);
+  const [editingOpening, setEditingOpening] = useState(false);
+  // Students and this year's payments, loaded when a subscription is registered from the student subscriptions tab.
+  const [subscribing, setSubscribing] = useState<SubscriptionsReport | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const mayEdit = canManageBudget(user) && !!report?.isCurrent;
@@ -87,6 +110,22 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
   }
 
   const summary = report?.funds.find(item => item.fund === fund);
+  const total = report ? combineFunds(report.funds) : null;
+  async function openSubscription() {
+    try {
+      setSubscribing(await api<SubscriptionsReport>('/subscriptions'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'تعذر تحميل قائمة الطلاب.');
+    }
+  }
+  async function saved(message: string) {
+    setSubscribing(null);
+    setAdding(null);
+    setEditing(null);
+    setEditingOpening(false);
+    onToast(message);
+    await load();
+  }
   const rows = report?.transactions.filter(item => item.fund === fund) ?? [];
   // Deleting a line changes the balance: spell out by how much before the financial officer confirms.
   const pending = rows.find(item => item.id === removing);
@@ -101,11 +140,18 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
         title="الميزانية"
         description={
           report
-            ? `ميزانيتا الاتحاد في عام ${report.cycleName}. يراها الرئيس والأمين العام والمسؤول المالي ولجنة الرقابة فقط.`
-            : 'ميزانيتا الاتحاد.'
+            ? `ميزانيات الاتحاد في عام ${report.cycleName}. يراها الرئيس والأمين العام والمسؤول المالي ولجنة الرقابة فقط.`
+            : 'ميزانيات الاتحاد.'
         }
         action={
-          mayEdit && (
+          mayEdit &&
+          (fund === 'subs' ? (
+            // Student money always belongs to a named student: this tab registers a subscription, like the subscriptions page.
+            <button className="button primary" onClick={() => void openSubscription()}>
+              <GraduationCap size={18} />
+              تسجيل اشتراك
+            </button>
+          ) : (
             <div className="detail-actions">
               <button className="button primary" onClick={() => setAdding('income')}>
                 <Plus size={18} />
@@ -116,7 +162,7 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                 خصم مبلغ
               </button>
             </div>
-          )
+          ))
         }
       />
       {error && (
@@ -130,9 +176,42 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
           جارٍ تحميل الميزانية…
         </div>
       )}
-      {report && (
+      {report && total && (
         <>
-          <div className="segmented" role="tablist">
+          <section className="budget-total" aria-label="مجموع الميزانيات">
+            <span className="stat-icon blue">
+              <Layers size={20} />
+            </span>
+            <div className="budget-total-main">
+              <strong>مجموع الميزانيات</strong>
+              <small>
+                {report.funds
+                  .filter(item => item.fund !== 'faza')
+                  .map(item => item.label)
+                  .join(' + ')}
+                ، دون صندوق فزعة
+              </small>
+            </div>
+            <dl>
+              <div>
+                <dt>الرصيد المتبقي</dt>
+                <dd className="money-value">{money(total.balance)}</dd>
+              </div>
+              <div>
+                <dt>الرصيد الافتتاحي</dt>
+                <dd>{money(total.opening)}</dd>
+              </div>
+              <div>
+                <dt>إجمالي الدخل</dt>
+                <dd>{money(total.income)}</dd>
+              </div>
+              <div>
+                <dt>إجمالي المصروف</dt>
+                <dd>{money(total.expense)}</dd>
+              </div>
+            </dl>
+          </section>
+          <div className="segmented fund-tabs" role="tablist">
             {FUND_IDS.map(id => {
               const item = report.funds.find(entry => entry.fund === id);
               return (
@@ -162,7 +241,17 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                   </span>
                   <span className="stat-value money-value">{money(tile.value)}</span>
                   <strong>{tile.label}</strong>
-                  <small>{FUNDS[fund]}</small>
+                  <small>
+                    {FUNDS[fund]}
+                    {mayEdit && tile.label === 'الرصيد الافتتاحي' && (
+                      <>
+                        {' · '}
+                        <button type="button" className="text-link" onClick={() => setEditingOpening(true)}>
+                          تعديل
+                        </button>
+                      </>
+                    )}
+                  </small>
                 </div>
               ))}
             </div>
@@ -230,7 +319,10 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                         <td dir="ltr">
                           {item.kind === 'income' ? '+' : '−'} {money(item.amount)}
                         </td>
-                        <td>{item.description || '—'}</td>
+                        <td>
+                          {item.description || '—'}
+                          {item.updatedAt && <small className="muted-note"> (معدَّلة)</small>}
+                        </td>
                         <td>{item.createdByName}</td>
                         <td>
                           <div className="detail-actions">
@@ -256,6 +348,16 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
                             )}
                             {mayEdit && !item.fromSubscription && (
                               <button
+                                className="icon-button"
+                                aria-label="تعديل الحركة"
+                                title="تعديل الحركة"
+                                onClick={() => setEditing(item)}
+                              >
+                                <Pencil size={17} />
+                              </button>
+                            )}
+                            {mayEdit && !item.fromSubscription && (
+                              <button
                                 className="icon-button danger-icon"
                                 aria-label="حذف الحركة"
                                 title="حذف الحركة"
@@ -275,17 +377,28 @@ export function BudgetPage({ user, cycleId, onToast }: Props) {
           </section>
         </>
       )}
-      {adding && (
+      {(adding || editing) && (
         <TransactionForm
           fund={fund}
-          kind={adding}
-          onClose={() => setAdding(null)}
-          onSaved={async message => {
+          kind={editing?.kind ?? adding ?? 'income'}
+          entry={editing ?? undefined}
+          onClose={() => {
             setAdding(null);
-            onToast(message);
-            await load();
+            setEditing(null);
           }}
+          onSaved={saved}
         />
+      )}
+      {subscribing && (
+        <PaymentForm
+          students={subscribing.students}
+          payments={subscribing.payments}
+          onClose={() => setSubscribing(null)}
+          onSaved={saved}
+        />
+      )}
+      {editingOpening && summary && (
+        <OpeningForm fund={fund} current={summary.opening} onClose={() => setEditingOpening(false)} onSaved={saved} />
       )}
     </>
   );

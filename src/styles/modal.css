@@ -352,3 +352,9 @@
   gap: 6px;
   font-weight: 450;
 }
+/* A checkbox inside a form row keeps its own size (the generic input rule makes inputs full width). */
+.form-stack label.check-row input[type='checkbox'] {
+  width: 18px;
+  min-height: 18px;
+  padding: 0;
+}

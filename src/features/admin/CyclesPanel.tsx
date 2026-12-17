@@ -25,10 +25,11 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
   const current = cycles.find(c => c.isCurrent);
   // What is left in each budget now: shown as a reminder when typing the new year's opening balances.
   const [closing, setClosing] = useState<Partial<Record<Fund, number>>>({});
-  const [opening, setOpening] = useState<Record<Fund, string>>({ union: '', faza: '' });
+  const emptyOpening = () => Object.fromEntries(FUND_IDS.map(fund => [fund, ''])) as Record<Fund, string>;
+  const [opening, setOpening] = useState<Record<Fund, string>>(emptyOpening);
   useEffect(() => {
     if (!creating) return;
-    setOpening({ union: '', faza: '' });
+    setOpening(emptyOpening());
     api<BudgetReport>('/budget')
       .then(report => setClosing(Object.fromEntries(report.funds.map(item => [item.fund, item.balance]))))
       .catch(() => setClosing({}));
@@ -45,8 +46,7 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
         body: json({
           name: values.name,
           startDate: values.startDate,
-          openingUnion: Number(opening.union),
-          openingFaza: Number(opening.faza),
+          openings: Object.fromEntries(FUND_IDS.map(fund => [fund, Number(opening[fund])])),
         }),
       });
       await onChanged();
@@ -157,7 +157,9 @@ export function CyclesPanel({ cycles, onChanged }: Props) {
                 <input name="startDate" type="date" required />
               </label>
             </div>
-            <p className="form-notice">اكتب ما تبقّى في كل ميزانية عند بداية العام الجديد. لا يمكن تغييره بعد ذلك.</p>
+            <p className="form-notice">
+              اكتب ما تبقّى في كل ميزانية عند بداية العام الجديد. يستطيع المسؤول المالي تصحيحه لاحقًا.
+            </p>
             <div className="form-grid">
               {FUND_IDS.map(fund => (
                 <label key={fund}>

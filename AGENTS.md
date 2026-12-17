@@ -290,25 +290,43 @@ column also holds `!neon-managed:` / `!neon-temporary:` markers (Better Auth sea
 
 ## Budgets
 
-- Two budgets per yearly cycle: `union` (خزينة الاتحاد) and `faza` (صندوق فزعة). Tables `BudgetOpening` (opening balance per
-  cycle and fund) and `BudgetTransactions` (income/expense with date, category, optional receipt) come from `npm run db:upgrade`.
-  Categories live in `server/services/budget.ts` (mirrored in `src/lib/budget.ts`): income اشتراكات/إعلانات/دعم/أخرى, spending
-  أنشطة/مواصلات/ضيافة/مطبوعات/أخرى.
-- **Who:** the president (1), secretary general (3), financial officer (4), oversight (10/12/13) and the developer can see the
-  budgets and receipts (`canViewBudget`). **Only the financial officer (4) adds or deletes entries** (`canManageBudget`); the
-  developer is view-only. Receipts are served only through `/api/budget/transactions/:id/view|download` behind the same check.
-- Opening balances are typed once, when the developer creates a year (`POST /api/cycles` requires `openingUnion` and
-  `openingFaza`; the form shows last year's closing balance as a reminder). There is no endpoint to change them afterwards.
-  A year with budget entries cannot be deleted. Entries of finished years are read-only.
-- Money is `numeric(14,2)`; sums are rounded with `roundMoney`. Every add/delete/receipt view is written to the activity log.
+- Five budgets per yearly cycle (`FUNDS` in `server/services/budget.ts`, mirrored in `src/lib/budget.ts`, in this order):
+  `subs` (اشتراكات الطلاب), `union` (خزينة الاتحاد), `dhiyazan` (منصة ذي يزن), `aram` (منصة ارم) and `faza` (صندوق فزعة).
+  Tables `BudgetOpening` (opening balance per cycle and fund) and `BudgetTransactions` (income/expense with date, category,
+  optional receipt, `UpdatedAt`/`UpdatedByUserId` after an edit) come from `npm run db:upgrade`, which also widens the
+  `Fund` CHECK constraints. Adding a budget = a new key in both `FUNDS` maps, then `db:upgrade`.
+- Categories: income اشتراكات إعلانية/إعلانات/دعم/أخرى, spending أنشطة/مواصلات/ضيافة/مطبوعات/أخرى. «اشتراكات إعلانية» are
+  advertisers' subscriptions (the treasury's old «اشتراكات» lines were renamed by `db:upgrade`); student subscriptions
+  are a separate budget with the system category «اشتراكات الطلاب».
+- **Combined total** at the top of the budget page: every budget except صندوق فزعة (`SHARED_FUNDS`, `combineFunds`).
+- **Student subscriptions take only named payments:** the server refuses any typed entry in `subs` (400) and the entry
+  form offers only `MANUAL_FUNDS`. On the budget page's اشتراكات الطلاب tab the financial officer's button is
+  «تسجيل اشتراك», which opens the same student form as the subscriptions page; that page also shows the budget's cards
+  and opening balance (`GET /subscriptions` returns it as `budget`).
+- **Who:** the president (1), secretary general (3), financial officer (4), oversight (10/12/13), the observer (14) and the
+  developer can see the budgets and receipts (`canViewBudget`). **Only the financial officer (4) adds, edits or deletes
+  entries and sets opening balances** (`canManageBudget`), and only in the current year; the developer is view-only.
+  Receipts are served only through `/api/budget/transactions/:id/view|download` behind the same check.
+- Endpoints: `GET /budget`, `POST /budget/transactions`, `PUT /budget/transactions/:id` (any field; a new file replaces
+  the receipt, `removeFile=true` drops it), `DELETE /budget/transactions/:id`, `PUT /budget/opening` (`{fund, amount}`,
+  upsert for the current year). Lines created by a student payment are edited/deleted only from the subscriptions page (409).
+- Opening balances: the developer types one per budget when creating a year (`POST /api/cycles` takes
+  `openings: {subs, union, dhiyazan, aram, faza}`, missing ones are 0; the form shows last year's closing balance), and
+  the financial officer can correct them during the year. A year with budget entries cannot be deleted. Entries of
+  finished years are read-only.
+- Money is `numeric(14,2)`; sums are rounded with `roundMoney`. Every add/edit/delete/opening change/receipt view is
+  written to the activity log (edits keep the before and after values).
 
 ## Student subscriptions
 
 - Tables `Students` and `SubscriptionPayments` (db:upgrade). A payment has a total amount, a date and 1–4 quarters (`Quarters integer[]`);
   a student cannot pay the same quarter twice in a year (409). Students are matched by name (case and spacing ignored); an unknown
   name creates a new student.
-- Each payment also inserts an income line (`اشتراكات`, خزينة الاتحاد) and stores its id in `BudgetTransactionId`. Deleting the
-  payment deletes that line in the same transaction; the budget page refuses to delete such a line (409).
+- The page shows that budget's opening balance (the financial officer edits it there), total paid and balance.
+- Each payment also inserts an income line in the **student subscriptions budget** (`subs`, category «اشتراكات الطلاب») and
+  stores its id in `BudgetTransactionId`. Editing the payment (`PUT /api/subscriptions/payments/:id`: student, quarters,
+  amount, date) updates that line in the same transaction; deleting the payment deletes it. The budget page refuses to
+  edit or delete such a line (409).
 - Same visibility and edit rules as the budget (`canViewBudget` / `canManageBudget`: only the financial officer changes anything).
 - `GET /api/subscriptions/export[?cycleId=]` returns an `.xlsx` (ExcelJS): sheet «الاشتراكات» (student × quarter) and «الدفعات».
 

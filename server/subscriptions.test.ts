@@ -83,7 +83,7 @@ const handler = (sql: string) => {
 const payment = { studentName: '  أحمد   علي ', amount: 120.5, quarters: [4, 2], paidAt: '2026-11-01' };
 
 /** A fake database transaction that records what the route writes. */
-function fakeTransaction(options: { existingStudent?: boolean; paidQuarters?: number[] } = {}) {
+function fakeTransaction(options: { existingStudent?: boolean; paidQuarters?: number[]; archived?: boolean } = {}) {
   const writes: { sql: string; values: unknown[] }[] = [];
   const tx = (async (work: (client: unknown) => unknown) =>
     work({
@@ -98,7 +98,19 @@ function fakeTransaction(options: { existingStudent?: boolean; paidQuarters?: nu
         if (sql.includes('INSERT INTO "BudgetTransactions"')) return { rows: [{ id: 70 }] };
         if (sql.includes('INSERT INTO "SubscriptionPayments"')) return { rows: [{ id: 31 }] };
         if (sql.includes('FROM "SubscriptionPayments" p'))
-          return { rows: [{ cycleId: 2, amount: 10, quarters: [1], budgetId: 70, name: 'أحمد', isCurrent: true }] };
+          return {
+            rows: [
+              {
+                cycleId: 2,
+                amount: 10,
+                quarters: [1],
+                paidAt: '2026-10-01',
+                budgetId: 70,
+                name: 'أحمد',
+                isCurrent: !options.archived,
+              },
+            ],
+          };
         return { rows: [] };
       },
     })) as unknown as typeof transaction;
@@ -156,7 +168,7 @@ test('a payment needs a name, an amount, a date and one to four distinct quarter
   );
 });
 
-test('a payment for a new student creates the student and the treasury income line', async () => {
+test('a payment for a new student creates the student and the income line in the student subscriptions budget', async () => {
   const { tx, writes } = fakeTransaction();
   await withActor(
     finance,
@@ -171,8 +183,9 @@ test('a payment for a new student creates the student and the treasury income li
       const student = writes.find(write => write.sql.includes('INSERT INTO "Students"'));
       assert.equal(student?.values[0], 'أحمد علي'); // spaces collapsed
       const income = writes.find(write => write.sql.includes('INSERT INTO "BudgetTransactions"'));
-      assert.deepEqual(income?.values.slice(0, 2), [2, 120.5]);
-      assert.match(String(income?.values[2]), /الربع الثاني، الربع الرابع/);
+      assert.match(String(income?.sql), /VALUES \(\$1,'subs','income'/);
+      assert.deepEqual(income?.values.slice(0, 3), [2, 120.5, 'اشتراكات الطلاب']);
+      assert.match(String(income?.values[3]), /الربع الثاني، الربع الرابع/);
       const stored = writes.find(write => write.sql.includes('INSERT INTO "SubscriptionPayments"'));
       assert.deepEqual(stored?.values, [2, 9, 120.5, [2, 4], '2026-11-01', 70, finance.userId]);
       assert.ok(
@@ -222,6 +235,57 @@ test('an existing student is reused, and a quarter that was already paid is refu
     handler,
     duplicate.tx,
   );
+});
+
+test('editing a payment updates the payment and its budget line together', async () => {
+  const { tx, writes } = fakeTransaction({ existingStudent: true });
+  await withActor(
+    finance,
+    async (base, calls) => {
+      const response = await fetch(base + '/api/subscriptions/payments/31', {
+        method: 'PUT',
+        headers: { Cookie: cookieFor(finance), Origin: base, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payment),
+      });
+      assert.equal(response.status, 200);
+      // The payment being edited does not count as already paying its own quarters.
+      const check = writes.find(write => write.sql.includes('"Quarters" && $3'));
+      assert.deepEqual(check?.values, [2, 5, [2, 4], 31]);
+      const line = writes.find(write => write.sql.startsWith('UPDATE "BudgetTransactions"'));
+      assert.deepEqual(line?.values.slice(0, 3), [70, 'اشتراكات الطلاب', 120.5]);
+      assert.match(String(line?.values[3]), /أحمد علي — الربع الثاني، الربع الرابع/);
+      const stored = writes.find(write => write.sql.startsWith('UPDATE "SubscriptionPayments"'));
+      assert.deepEqual(stored?.values, [31, 5, 120.5, [2, 4], '2026-11-01', 70]);
+      assert.ok(
+        calls.some(call => call.sql.includes('INSERT INTO "AuditLogs"') && call.values[3] === 'subscription.edit'),
+      );
+    },
+    handler,
+    tx,
+  );
+});
+
+test('an edit cannot pay a quarter twice, nor change a finished year, nor be made by anyone else', async () => {
+  const attempt = async (user: Actor, options: Parameters<typeof fakeTransaction>[0], expected: number) => {
+    const { tx, writes } = fakeTransaction(options);
+    await withActor(
+      user,
+      async base => {
+        const response = await fetch(base + '/api/subscriptions/payments/31', {
+          method: 'PUT',
+          headers: { Cookie: cookieFor(user), Origin: base, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payment),
+        });
+        assert.equal(response.status, expected);
+        assert.equal(writes.filter(write => write.sql.startsWith('UPDATE')).length, 0);
+      },
+      handler,
+      tx,
+    );
+  };
+  await attempt(finance, { existingStudent: true, paidQuarters: [2] }, 409);
+  await attempt(finance, { existingStudent: true, archived: true }, 403);
+  await attempt(president, { existingStudent: true }, 403);
 });
 
 test('deleting a payment also removes its treasury line', async () => {

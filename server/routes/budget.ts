@@ -3,7 +3,15 @@ import { z } from 'zod';
 import type { AppContext } from '../http/context.js';
 import { fail, HttpError, id } from '../http/errors.js';
 import { canManageBudget, canViewBudget } from '../security.js';
-import { budgetSummary, categoriesFor, FUND_IDS, FUNDS, TRANSACTION_KINDS } from '../services/budget.js';
+import {
+  budgetSummary,
+  categoriesFor,
+  FUND_IDS,
+  FUNDS,
+  roundMoney,
+  TRANSACTION_KINDS,
+  type Fund,
+} from '../services/budget.js';
 import { ARCHIVED_MESSAGE, getCurrentCycleId } from '../services/cycles.js';
 import { saveFile, sendDocument, upload } from '../services/storage.js';
 
@@ -19,13 +27,29 @@ const transactionSchema = z.object({
   description: z.string().trim().max(500).default(''),
   txDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
+/** An edit sends the same fields; removeFile drops the receipt (a new file replaces it). */
+const editSchema = transactionSchema.extend({ removeFile: z.enum(['true', 'false']).default('false') });
+const openingSchema = z.object({
+  fund: z.enum(FUND_IDS),
+  amount: money.refine(value => Math.abs(value) <= 1e9, 'المبلغ كبير جدًا.'),
+});
+
+/** Budget, category, date and future-date rules shared by adding and editing an entry. */
+function checkEntry(body: z.infer<typeof transactionSchema>) {
+  // The student subscriptions budget lives on the subscriptions page: its money comes only from named student payments.
+  if (body.fund === 'subs') fail(400, 'ميزانية اشتراكات الطلاب تُدار من صفحة الاشتراكات باسم كل طالب.');
+  if (!categoriesFor(body.kind).includes(body.category)) fail(400, 'اختر تصنيفًا من القائمة.');
+  if (Number.isNaN(Date.parse(body.txDate))) fail(400, 'التاريخ غير صالح.');
+  if (body.txDate > new Date().toISOString().slice(0, 10)) fail(400, 'لا يمكن تسجيل حركة بتاريخ في المستقبل.');
+}
 
 const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(value);
 
 /**
- * The union's two budgets (خزينة الاتحاد and صندوق فزعة), kept per year. The president, secretary general, financial
- * officer, oversight committee and developer can see them and their receipts; only the financial officer records money
- * in or out. The developer only looks (the opening balances are typed once, when a year is created).
+ * The union's five budgets (see FUNDS), kept per year. The president, secretary general, financial officer, oversight
+ * committee, observer and developer can see them and their receipts; only the financial officer records, edits or
+ * deletes money in or out, and sets the current year's opening balances. The developer only looks (and types the
+ * opening balances when creating a year). Finished years are read-only for everyone.
  */
 export function budgetRoutes({ query, audit }: AppContext) {
   const router = Router();
@@ -48,6 +72,7 @@ export function budgetRoutes({ query, audit }: AppContext) {
       `SELECT t."TransactionId" AS id, t."Fund" AS fund, t."Kind" AS kind, t."Amount"::float8 AS amount,
           t."Category" AS category, t."Description" AS description, t."TxDate"::text AS "txDate",
           t."CreatedAt" AS "createdAt", u."FullName" AS "createdByName", (t."FilePath" IS NOT NULL) AS "hasAttachment",
+          t."UpdatedAt" AS "updatedAt",
           EXISTS (SELECT 1 FROM "SubscriptionPayments" sp WHERE sp."BudgetTransactionId"=t."TransactionId") AS "fromSubscription"
         FROM "BudgetTransactions" t JOIN "Users" u ON u."UserId"=t."CreatedByUserId"
         WHERE t."CycleId"=$1 ORDER BY t."TxDate" DESC, t."TransactionId" DESC LIMIT 2000`,
@@ -65,9 +90,7 @@ export function budgetRoutes({ query, audit }: AppContext) {
   // The role check runs before the upload is read, so nobody else can make the server accept a file.
   router.post('/transactions', finance, upload.single('file'), async (req, res) => {
     const body = transactionSchema.parse(req.body);
-    if (!categoriesFor(body.kind).includes(body.category)) fail(400, 'اختر تصنيفًا من القائمة.');
-    if (body.txDate > new Date().toISOString().slice(0, 10)) fail(400, 'لا يمكن تسجيل حركة بتاريخ في المستقبل.');
-    if (Number.isNaN(Date.parse(body.txDate))) fail(400, 'التاريخ غير صالح.');
+    checkEntry(body);
     const cycleId = await getCurrentCycleId(query);
     const filePath = req.file ? await saveFile(req.file) : null;
     const [created] = await query(
@@ -93,6 +116,84 @@ export function budgetRoutes({ query, audit }: AppContext) {
       details: { ...body, hasAttachment: Boolean(filePath) },
     });
     res.status(201).json({ transactionId: created.id });
+  });
+
+  /** Corrects an entry of the current year: amount, date, budget, kind, category, note or receipt. */
+  router.put('/transactions/:id', finance, upload.single('file'), async (req, res) => {
+    const transactionId = id(req.params.id);
+    const body = editSchema.parse(req.body);
+    checkEntry(body);
+    const cycleId = await getCurrentCycleId(query);
+    const [row] = await query(
+      `SELECT "CycleId" AS "cycleId","Fund" AS fund,"Kind" AS kind,"Amount"::float8 AS amount,"Category" AS category,
+          "Description" AS description,"TxDate"::text AS "txDate","FilePath" AS "filePath"
+        FROM "BudgetTransactions" WHERE "TransactionId"=$1`,
+      [transactionId],
+    );
+    if (!row) fail(404, 'الحركة غير موجودة.');
+    if (row.cycleId !== cycleId) fail(403, ARCHIVED_MESSAGE);
+    const linked = await query('SELECT 1 FROM "SubscriptionPayments" WHERE "BudgetTransactionId"=$1', [transactionId]);
+    if (linked.length) fail(409, 'هذه الحركة اشتراك طالب. عدّلها من لوحة الاشتراكات.');
+    const filePath = req.file ? await saveFile(req.file) : body.removeFile === 'true' ? null : row.filePath;
+    await query(
+      `UPDATE "BudgetTransactions" SET "Fund"=$2,"Kind"=$3,"Amount"=$4,"Category"=$5,"Description"=$6,"TxDate"=$7,
+          "FilePath"=$8,"UpdatedAt"=NOW(),"UpdatedByUserId"=$9 WHERE "TransactionId"=$1`,
+      [
+        transactionId,
+        body.fund,
+        body.kind,
+        body.amount,
+        body.category,
+        body.description,
+        body.txDate,
+        filePath,
+        req.actor.userId,
+      ],
+    );
+    await audit(req, {
+      action: 'budget.edit',
+      targetType: 'budget',
+      targetId: transactionId,
+      summary: `عدّل ${body.kind === 'income' ? 'دخلًا' : 'مصروفًا'} في ${FUNDS[body.fund]}: ${formatAmount(row.amount)} ← ${formatAmount(body.amount)} (${body.category})`,
+      details: {
+        before: {
+          fund: row.fund,
+          kind: row.kind,
+          amount: row.amount,
+          category: row.category,
+          description: row.description,
+          txDate: row.txDate,
+          hasAttachment: Boolean(row.filePath),
+        },
+        after: { ...body, removeFile: undefined, hasAttachment: Boolean(filePath) },
+      },
+    });
+    res.json({ transactionId });
+  });
+
+  /** The financial officer sets or corrects what each budget held when the current year began. */
+  router.put('/opening', finance, async (req, res) => {
+    const body = openingSchema.parse(req.body);
+    const cycleId = await getCurrentCycleId(query);
+    const [previous] = await query(
+      'SELECT "Amount"::float8 AS amount FROM "BudgetOpening" WHERE "CycleId"=$1 AND "Fund"=$2',
+      [cycleId, body.fund],
+    );
+    const amount = roundMoney(body.amount);
+    await query(
+      `INSERT INTO "BudgetOpening" ("CycleId","Fund","Amount") VALUES ($1,$2,$3)
+        ON CONFLICT ("CycleId","Fund") DO UPDATE SET "Amount"=EXCLUDED."Amount"`,
+      [cycleId, body.fund, amount],
+    );
+    const before = roundMoney(Number(previous?.amount ?? 0));
+    await audit(req, {
+      action: 'budget.opening',
+      targetType: 'budget',
+      targetId: cycleId,
+      summary: `غيّر الرصيد الافتتاحي لـ${FUNDS[body.fund as Fund]}: ${formatAmount(before)} ← ${formatAmount(amount)}`,
+      details: { fund: body.fund, before, after: amount },
+    });
+    res.json({ fund: body.fund, amount });
   });
 
   router.delete('/transactions/:id', finance, async (req, res) => {

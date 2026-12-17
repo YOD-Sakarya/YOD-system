@@ -1,10 +1,11 @@
 import ExcelJS from 'exceljs';
+import type pg from 'pg';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import type { AppContext } from '../http/context.js';
 import { fail, HttpError, id } from '../http/errors.js';
 import { canManageBudget, canViewBudget } from '../security.js';
-import { FUNDS } from '../services/budget.js';
+import { budgetSummary, FUNDS, STUDENT_SUBSCRIPTION_CATEGORY } from '../services/budget.js';
 import { getCurrentCycleId, ARCHIVED_MESSAGE } from '../services/cycles.js';
 import { QUARTER_LABELS, quarterNames } from '../services/subscriptions.js';
 
@@ -29,11 +30,13 @@ const paymentSchema = z.object({
   paidAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
+type Client = pg.PoolClient;
 const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(value);
 
 /**
  * Student subscriptions, paid per quarter. Visible to the same people as the budgets; only the financial officer
- * records or removes payments. Each payment also creates its income line in خزينة الاتحاد (category اشتراكات).
+ * records, edits or removes payments. Each payment also creates its income line in the student subscriptions budget
+ * (fund subs, category اشتراكات الطلاب), kept in step when the payment is edited or deleted.
  */
 export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
   const router = Router();
@@ -46,6 +49,43 @@ export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
         : new HttpError(403, 'الاشتراكات متاحة للرئيس والأمين العام والمسؤول المالي ولجنة الرقابة فقط.'),
     ),
   );
+
+  /** Existing students are matched by name (ignoring case and extra spaces); an unknown name becomes a new student. */
+  async function studentFor(client: Client, name: string): Promise<{ id: number; name: string }> {
+    const found = (
+      await client.query(
+        'SELECT "StudentId" AS id, "Name" AS name FROM "Students" WHERE lower(btrim("Name"))=lower($1)',
+        [name],
+      )
+    ).rows[0];
+    if (found) return found;
+    return (
+      await client.query('INSERT INTO "Students" ("Name") VALUES ($1) RETURNING "StudentId" AS id, "Name" AS name', [
+        name,
+      ])
+    ).rows[0];
+  }
+
+  /** A quarter is paid once per student and year; an edited payment does not collide with itself (exceptPaymentId). */
+  async function refuseQuartersPaid(
+    client: Client,
+    cycleId: number,
+    student: { id: number; name: string },
+    quarters: number[],
+    exceptPaymentId = 0,
+  ) {
+    const already = (
+      await client.query(
+        `SELECT "Quarters" FROM "SubscriptionPayments"
+          WHERE "CycleId"=$1 AND "StudentId"=$2 AND "Quarters" && $3::int[] AND "PaymentId"<>$4`,
+        [cycleId, student.id, quarters, exceptPaymentId],
+      )
+    ).rows;
+    if (already.length) {
+      const paid = quarters.filter(quarter => already.some(row => (row.Quarters as number[]).includes(quarter)));
+      fail(409, `${student.name} سدّد بالفعل: ${quarterNames(paid)}.`);
+    }
+  }
 
   const paymentsOf = (cycleId: number) =>
     query(
@@ -61,11 +101,14 @@ export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
   router.get('/', async (req, res) => {
     const current = await getCurrentCycleId(query);
     const cycleId = req.query.cycleId ? id(req.query.cycleId) : current;
-    const [students, payments] = await Promise.all([
+    const [students, payments, funds] = await Promise.all([
       query('SELECT "StudentId" AS id, "Name" AS name FROM "Students" ORDER BY "Name"'),
       paymentsOf(cycleId),
+      budgetSummary(query, cycleId),
     ]);
-    res.set('Cache-Control', 'no-store').json({ cycleId, isCurrent: cycleId === current, students, payments });
+    // The student subscriptions budget is shown here, not on the budget page.
+    const budget = funds.find(item => item.fund === 'subs');
+    res.set('Cache-Control', 'no-store').json({ cycleId, isCurrent: cycleId === current, students, payments, budget });
   });
 
   /** Excel workbook of one year: a sheet with who paid which quarter, and a sheet with every payment. */
@@ -148,37 +191,16 @@ export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['subscriptions']);
       const cycleId = (await client.query('SELECT "CycleId" FROM "Cycles" WHERE "IsCurrent"')).rows[0]?.CycleId;
       if (!cycleId) fail(409, ARCHIVED_MESSAGE);
-      // Existing students are matched by name (ignoring case and extra spaces); an unknown name becomes a new student.
-      let student = (
-        await client.query(
-          'SELECT "StudentId" AS id, "Name" AS name FROM "Students" WHERE lower(btrim("Name"))=lower($1)',
-          [body.studentName],
-        )
-      ).rows[0];
-      if (!student)
-        student = (
-          await client.query(
-            'INSERT INTO "Students" ("Name") VALUES ($1) RETURNING "StudentId" AS id, "Name" AS name',
-            [body.studentName],
-          )
-        ).rows[0];
-      const already = (
-        await client.query(
-          `SELECT "Quarters" FROM "SubscriptionPayments" WHERE "CycleId"=$1 AND "StudentId"=$2 AND "Quarters" && $3::int[]`,
-          [cycleId, student.id, body.quarters],
-        )
-      ).rows;
-      if (already.length) {
-        const paid = body.quarters.filter(quarter => already.some(row => (row.Quarters as number[]).includes(quarter)));
-        fail(409, `${student.name} سدّد بالفعل: ${quarterNames(paid)}.`);
-      }
+      const student = await studentFor(client, body.studentName);
+      await refuseQuartersPaid(client, cycleId, student, body.quarters);
       const income = (
         await client.query(
           `INSERT INTO "BudgetTransactions" ("CycleId","Fund","Kind","Amount","Category","Description","TxDate","CreatedByUserId")
-            VALUES ($1,'union','income',$2,'اشتراكات',$3,$4,$5) RETURNING "TransactionId" AS id`,
+            VALUES ($1,'subs','income',$2,$3,$4,$5,$6) RETURNING "TransactionId" AS id`,
           [
             cycleId,
             body.amount,
+            STUDENT_SUBSCRIPTION_CATEGORY,
             `اشتراك ${student.name} — ${quarterNames(body.quarters)}`,
             body.paidAt,
             req.actor.userId,
@@ -198,10 +220,69 @@ export function subscriptionRoutes({ query, transaction, audit }: AppContext) {
       action: 'subscription.add',
       targetType: 'subscription',
       targetId: created.paymentId,
-      summary: `سجّل اشتراك ${created.studentName} (${quarterNames(body.quarters)}) بمبلغ ${formatAmount(body.amount)} في ${FUNDS.union}`,
+      summary: `سجّل اشتراك ${created.studentName} (${quarterNames(body.quarters)}) بمبلغ ${formatAmount(body.amount)} في ${FUNDS.subs}`,
       details: { amount: body.amount, quarters: body.quarters, paidAt: body.paidAt },
     });
     res.status(201).json({ paymentId: created.paymentId });
+  });
+
+  /** Corrects a payment of the current year (student, quarters, amount, date); its budget line follows. */
+  router.put('/payments/:id', finance, async (req, res) => {
+    const paymentId = id(req.params.id);
+    const body = paymentSchema.parse(req.body);
+    if (Number.isNaN(Date.parse(body.paidAt))) fail(400, 'التاريخ غير صالح.');
+    if (body.paidAt > new Date().toISOString().slice(0, 10)) fail(400, 'لا يمكن تسجيل دفعة بتاريخ في المستقبل.');
+    const changed = await transaction(async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['subscriptions']);
+      const before = (
+        await client.query(
+          `SELECT p."CycleId" AS "cycleId", p."Amount"::float8 AS amount, p."Quarters" AS quarters, p."PaidAt"::text AS "paidAt",
+              p."BudgetTransactionId" AS "budgetId", s."Name" AS name, c."IsCurrent" AS "isCurrent"
+            FROM "SubscriptionPayments" p JOIN "Students" s ON s."StudentId"=p."StudentId"
+            JOIN "Cycles" c ON c."CycleId"=p."CycleId" WHERE p."PaymentId"=$1 FOR UPDATE OF p`,
+          [paymentId],
+        )
+      ).rows[0];
+      if (!before) fail(404, 'الدفعة غير موجودة.');
+      if (!before.isCurrent) fail(403, ARCHIVED_MESSAGE);
+      const student = await studentFor(client, body.studentName);
+      await refuseQuartersPaid(client, before.cycleId, student, body.quarters, paymentId);
+      const description = `اشتراك ${student.name} — ${quarterNames(body.quarters)}`;
+      let budgetId = before.budgetId as number | null;
+      if (budgetId)
+        await client.query(
+          `UPDATE "BudgetTransactions" SET "Fund"='subs',"Kind"='income',"Category"=$2,"Amount"=$3,"Description"=$4,
+              "TxDate"=$5,"UpdatedAt"=NOW(),"UpdatedByUserId"=$6 WHERE "TransactionId"=$1`,
+          [budgetId, STUDENT_SUBSCRIPTION_CATEGORY, body.amount, description, body.paidAt, req.actor.userId],
+        );
+      else
+        // Its line was lost (an old row): recreate it so the budget and the subscriptions agree again.
+        budgetId = (
+          await client.query(
+            `INSERT INTO "BudgetTransactions" ("CycleId","Fund","Kind","Amount","Category","Description","TxDate","CreatedByUserId")
+              VALUES ($1,'subs','income',$2,$3,$4,$5,$6) RETURNING "TransactionId" AS id`,
+            [before.cycleId, body.amount, STUDENT_SUBSCRIPTION_CATEGORY, description, body.paidAt, req.actor.userId],
+          )
+        ).rows[0].id;
+      await client.query(
+        `UPDATE "SubscriptionPayments" SET "StudentId"=$2,"Amount"=$3,"Quarters"=$4,"PaidAt"=$5,"BudgetTransactionId"=$6
+          WHERE "PaymentId"=$1`,
+        [paymentId, student.id, body.amount, body.quarters, body.paidAt, budgetId],
+      );
+      return { before, studentName: student.name as string };
+    });
+    const { before } = changed;
+    await audit(req, {
+      action: 'subscription.edit',
+      targetType: 'subscription',
+      targetId: paymentId,
+      summary: `عدّل اشتراك ${before.name} (${quarterNames(before.quarters)}، ${formatAmount(before.amount)}) إلى ${changed.studentName} (${quarterNames(body.quarters)}، ${formatAmount(body.amount)})`,
+      details: {
+        before: { studentName: before.name, amount: before.amount, quarters: before.quarters, paidAt: before.paidAt },
+        after: body,
+      },
+    });
+    res.json({ paymentId });
   });
 
   router.delete('/payments/:id', finance, async (req, res) => {
