@@ -20,6 +20,7 @@ import { logRoutes } from './routes/logs.js';
 import { reviewRoutes } from './routes/reviews.js';
 import { subscriptionRoutes } from './routes/subscriptions.js';
 import { storageUsageRoutes } from './routes/storageUsage.js';
+import { uploadRoutes } from './routes/uploads.js';
 import { userRoutes } from './routes/users.js';
 import { voteRoutes } from './routes/votes.js';
 import { createAudit } from './services/audit.js';
@@ -35,7 +36,8 @@ type Dependencies = {
 
 /** Content-Security-Policy for production; the Neon auth origin is allowed for browser-side sign-in calls. */
 function securityHeaders(context: AppContext) {
-  const connectSources = ["'self'"];
+  // Files above Vercel's request limit go from the browser straight to Cloudinary (see routes/uploads.ts).
+  const connectSources = ["'self'", 'https://api.cloudinary.com'];
   if (context.authProvider === 'neon' && config.neonAuthUrl) connectSources.push(new URL(config.neonAuthUrl).origin);
   return helmet({
     contentSecurityPolicy: config.production
@@ -104,6 +106,7 @@ export function createApp(dependencies: Dependencies = {}) {
   app.use('/api/account', accountRoutes(context));
   app.use('/api/catalog', catalogRoutes(context));
   app.use('/api/documents', documentRoutes(context));
+  app.use('/api/uploads', uploadRoutes(context));
   app.use('/api/reviews', reviewRoutes(context));
   app.use('/api/votes', voteRoutes(context));
   app.use('/api/cycles', cycleRoutes(context));

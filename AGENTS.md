@@ -264,7 +264,7 @@ Middleware order in `createApp()`: helmet → json/cookies → Origin check → 
 
 ## 12. Known limitations and backlog
 
-- **Vercel body limit ≈ 4.5 MB**: uploads larger than that fail on the hosted site although the API allows 100 MB. Fix: browser → Cloudinary signed uploads.
+- **Upload limits**: Vercel refuses bodies above ≈ 4.5 MB, so files over 4 MB go browser → Cloudinary with a permit from `POST /api/uploads` (`src/lib/upload.ts`, `createUploadTicket`/`claimUpload` in `services/storage.ts`). Maximum 10 MB per document (Cloudinary Free, raw files); after a plan upgrade raise `MAX_UPLOAD_BYTES` in both files and the Arabic messages.
 - Better Auth requires deployment configuration and working Neon email delivery (see docs/BETTER_AUTH.md). Legacy fallback has no password reset mail sender.
 - Deleting a single document keeps its Cloudinary file; cycle deletion removes files.
 - `/api/cycles` document counts include hidden oversight documents (only the developer sees them).

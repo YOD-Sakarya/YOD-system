@@ -32,7 +32,10 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
     throw new ApiError('تعذر الاتصال بالخادم. تحقق من الاتصال وحاول مجددًا.', 0);
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({ message: 'تعذر الاتصال بالخادم. حاول مرة أخرى.' }));
+    // The host refuses oversized requests itself, with a plain-text page instead of our JSON message.
+    const fallback =
+      response.status === 413 ? 'حجم الملف أكبر مما يقبله الخادم.' : 'تعذر الاتصال بالخادم. حاول مرة أخرى.';
+    const body = await response.json().catch(() => ({ message: fallback }));
     // Login/me are expected to 401 when signed out; any other 401 means the session expired.
     if (response.status === 401 && url !== '/auth/login' && url !== '/auth/me')
       window.dispatchEvent(new Event('yod-session-expired'));

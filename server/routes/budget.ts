@@ -20,7 +20,7 @@ import {
   type Fund,
 } from '../services/budget.js';
 import { ARCHIVED_MESSAGE, getCurrentCycleId } from '../services/cycles.js';
-import { saveFile, sendDocument, upload } from '../services/storage.js';
+import { receiveFile, sendDocument, upload } from '../services/storage.js';
 
 const money = z.coerce
   .number()
@@ -149,7 +149,7 @@ export function budgetRoutes({ query, transaction, audit }: AppContext) {
     const cycleId = await getCurrentCycleId(query);
     // Checked before the receipt is stored, then again (under the lock) when saving.
     await transaction(async client => refuseOverdraft(client, cycleId, null, null, body));
-    const filePath = req.file ? await saveFile(req.file) : null;
+    const filePath = await receiveFile(req);
     const created = await transaction(async client => {
       await lockYear(client, cycleId);
       await refuseOverdraft(client, cycleId, null, null, body);
@@ -198,7 +198,7 @@ export function budgetRoutes({ query, transaction, audit }: AppContext) {
     const linked = await query('SELECT 1 FROM "SubscriptionPayments" WHERE "BudgetTransactionId"=$1', [transactionId]);
     if (linked.length) fail(409, 'هذه الحركة اشتراك طالب. عدّلها من لوحة الاشتراكات.');
     await transaction(async client => refuseOverdraft(client, cycleId, transactionId, row as Effect, body));
-    const filePath = req.file ? await saveFile(req.file) : body.removeFile === 'true' ? null : row.filePath;
+    const filePath = (await receiveFile(req)) ?? (body.removeFile === 'true' ? null : row.filePath);
     await transaction(async client => {
       await lockYear(client, cycleId);
       await refuseOverdraft(client, cycleId, transactionId, row as Effect, body);

@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { NeonAuthError } from '../neon-auth.js';
+import { FILE_TOO_LARGE } from '../services/storage.js';
 import { HttpError } from './errors.js';
 
 /** Last middleware: converts known errors into JSON messages and hides the details of unexpected ones. */
@@ -21,7 +22,7 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   }
   if (error instanceof multer.MulterError) {
     res.status(400).json({
-      message: error.code === 'LIMIT_FILE_SIZE' ? 'الحد الأقصى للملف ١٠٠ ميجابايت.' : 'تعذر استقبال الملف.',
+      message: error.code === 'LIMIT_FILE_SIZE' ? FILE_TOO_LARGE : 'تعذر استقبال الملف.',
     });
     return;
   }

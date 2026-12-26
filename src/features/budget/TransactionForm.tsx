@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { Modal } from '../../components/ui/Modal';
 import { api } from '../../lib/api';
+import { prepareUpload } from '../../lib/upload';
 import {
   categoriesFor,
   CURRENCIES,
@@ -60,12 +61,10 @@ export function TransactionForm({
     setBusy(true);
     setError('');
     const form = new FormData(event.currentTarget);
-    // An empty file input still sends an empty part; leave it out.
-    const file = form.get('file');
-    if (file instanceof File && !file.size) form.delete('file');
     form.set('kind', kind);
     form.set('currency', currency);
     try {
+      await prepareUpload(form);
       if (entry) {
         form.set('removeFile', String(removeFile));
         await api(`/budget/transactions/${entry.id}`, { method: 'PUT', body: form });

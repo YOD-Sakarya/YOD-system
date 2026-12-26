@@ -2,30 +2,97 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { v2 as cloudinary } from 'cloudinary';
+import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { config, legacyCloud, root } from '../config.js';
 import { fail, HttpError } from '../http/errors.js';
 
 cloudinary.config(config.cloud);
 
-export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+/** Largest document the storage plan accepts (Cloudinary Free: 10 MB per raw file). Same value as src/lib/upload.ts. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const FILE_TOO_LARGE = 'حجم الملف أكبر من الحد الأقصى (١٠ ميجابايت). اضغط الملف أو قسّمه ثم حاول مجددًا.';
+const UPLOAD_FOLDER = 'yod_uploads';
+const TICKET_AUDIENCE = 'yod-upload';
+
 /** Keeps the single uploaded file in memory so it can be streamed straight to Cloudinary. */
 export const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
 
 const SIGNED_URL_PATH = /^\/[^/]+\/raw\/upload\/(?:v\d+\/)?(.+)$/;
 const FETCH_TIMEOUT_MS = 30000;
 
+/** A random name that keeps only a safe extension of the original one. */
+function storedName(originalName: string) {
+  const extension = path.extname(originalName);
+  return randomUUID() + (/^\.[a-zA-Z0-9]{1,10}$/.test(extension) ? extension : '');
+}
+
+/**
+ * Lets a browser send one file straight to Cloudinary. The signature fixes the name and forbids overwriting, so the
+ * file cannot be swapped after it was reviewed; the ticket ties the upload to the member who asked for it.
+ */
+export function createUploadTicket(originalName: string, userId: number) {
+  const { cloud_name, api_key, api_secret } = config.cloud;
+  if (!cloud_name || !api_key || !api_secret) return fail(503, 'إعدادات التخزين السحابي غير مكتملة.');
+  const publicId = `${UPLOAD_FOLDER}/${storedName(originalName)}`;
+  const signed = {
+    overwrite: 'false',
+    public_id: publicId,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  };
+  return {
+    url: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud_name)}/raw/upload`,
+    fields: { ...signed, api_key, signature: cloudinary.utils.api_sign_request(signed, api_secret) },
+    ticket: jwt.sign({ sub: String(userId), file: publicId }, api_secret, {
+      audience: TICKET_AUDIENCE,
+      expiresIn: '1h',
+    }),
+  };
+}
+
+type StoredFile = { secure_url: string; bytes: number };
+const findStoredFile = (publicId: string): Promise<StoredFile> =>
+  cloudinary.api.resource(publicId, { resource_type: 'raw' });
+
+/** Exchanges a ticket for the URL of the uploaded file, asking Cloudinary rather than trusting the browser. */
+export async function claimUpload(ticket: string, userId: number, find = findStoredFile) {
+  let publicId = '';
+  try {
+    const claims = jwt.verify(ticket, config.cloud.api_secret || '', {
+      audience: TICKET_AUDIENCE,
+      algorithms: ['HS256'],
+    }) as jwt.JwtPayload;
+    if (claims.sub === String(userId)) publicId = String(claims.file);
+  } catch {
+    // Expired or forged: refused below.
+  }
+  if (!publicId) fail(400, 'انتهت صلاحية رفع الملف. اختر الملف وحاول مجددًا.');
+  let stored: StoredFile;
+  try {
+    stored = await find(publicId);
+  } catch {
+    return fail(502, 'تعذر التحقق من الملف المرفوع. حاول مرة أخرى.');
+  }
+  if (!stored.bytes) fail(400, 'الملف المرفق فارغ. اختر ملفًا آخر.');
+  return stored.secure_url;
+}
+
+/** The stored URL of a request's file, whether it came in the form or was sent straight to Cloudinary; null if none. */
+export async function receiveFile(req: Request): Promise<string | null> {
+  if (req.file) return saveFile(req.file);
+  const ticket: unknown = req.body?.uploadTicket;
+  return typeof ticket === 'string' && ticket ? claimUpload(ticket, req.actor.userId) : null;
+}
+
 /** Uploads a file to Cloudinary under a random name (keeping a safe extension) and returns its URL. */
 export async function saveFile(file: Express.Multer.File) {
   if (!file.size) fail(400, 'الملف المرفق فارغ. اختر ملفًا آخر.');
   if (!config.cloud.api_secret) fail(503, 'إعدادات التخزين السحابي غير مكتملة.');
   return new Promise<string>((resolve, reject) => {
-    const extension = path.extname(file.originalname);
-    const suffix = /^\.[a-zA-Z0-9]{1,10}$/.test(extension) ? extension : '';
     const stream = cloudinary.uploader.upload_stream(
-      { resource_type: 'raw', folder: 'yod_uploads', public_id: randomUUID() + suffix },
+      { resource_type: 'raw', folder: UPLOAD_FOLDER, public_id: storedName(file.originalname) },
       (error, result) =>
         error || !result ? reject(new HttpError(502, 'تعذر رفع الملف. حاول مرة أخرى.')) : resolve(result.secure_url),
     );
