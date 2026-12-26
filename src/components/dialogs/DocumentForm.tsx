@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Check, LoaderCircle, UploadCloud } from 'lucide-react';
 import { api } from '../../lib/api';
 import { isDeveloper } from '../../lib/roles';
+import { prepareUpload } from '../../lib/upload';
 import type { Catalog, Document, User } from '../../types';
 import { Modal } from '../ui/Modal';
 import { errorText, PreviewNote, type DialogProps } from './shared';
@@ -31,16 +32,10 @@ export function DocumentForm({
     setBusy(true);
     setError('');
     const body = new FormData(event.currentTarget);
-    const file = body.get('file');
-    if (file instanceof File && !file.size) body.delete('file');
     // Only the developer may choose the year; everyone else always uploads into the current cycle (server-enforced).
     if (isDeveloper(user) && !doc && cycleId) body.set('cycleId', String(cycleId));
-    if (file instanceof File && file.size > 100 * 1024 * 1024) {
-      setError('الحد الأقصى للملف ١٠٠ ميجابايت.');
-      setBusy(false);
-      return;
-    }
     try {
+      await prepareUpload(body);
       await api(doc ? `/documents/${doc.docId}` : '/documents', { method: doc ? 'PUT' : 'POST', body });
       await onSaved(doc ? 'تم تحديث المستند وإعادة فتح المراجعة.' : 'تمت إضافة المستند.');
     } catch (e) {
@@ -103,7 +98,7 @@ export function DocumentForm({
             <label className="upload-zone">
               <UploadCloud size={30} />
               <strong>{filename || (doc ? 'اختر ملفًا جديدًا لاستبدال المرفق' : 'اختر ملف المستند')}</strong>
-              <span>الحد الأقصى ١٠٠ ميجابايت</span>
+              <span>الحد الأقصى ١٠ ميجابايت</span>
               <input
                 type="file"
                 name="file"

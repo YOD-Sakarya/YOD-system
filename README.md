@@ -191,7 +191,7 @@ new `redesign/` app.
 - Login, registration, document/review changes, and voting use the configured
   database. When it points to production, those are real operations. The design
   preview is the option for reviewing appearance without writes.
-- Uploads are limited to 100 MB. Deleted/replaced document records leave the
+- Uploads are limited to 10 MB (Cloudinary Free plan, per document). Deleted/replaced document records leave the
   original Cloudinary asset in place for recovery; asset cleanup is separate.
 - Historical local files can be downloaded when retained under the original
   `Yod_MS3/wwwroot/` directory. The API rejects paths outside that directory;
@@ -227,8 +227,8 @@ serverless function (`api/index.ts`) behind the `/api/*` rewrite in `vercel.json
 
 3. Deploy. Never commit `.env`, `Yod_System.env` or `.migration-data/`.
 
-Limitation: Vercel functions accept request bodies up to about 4.5 MB, so document uploads larger than that
-fail on Vercel even though the API itself allows 100 MB. Larger files need browser-to-Cloudinary signed uploads.
+Vercel functions accept request bodies up to about 4.5 MB, so files above 4 MB go from the browser straight to
+Cloudinary with a permit signed by `POST /api/uploads`. The 10 MB maximum comes from the Cloudinary plan.
 
 ## Developer role and yearly cycles
 

@@ -14,7 +14,7 @@ import {
   requiredReviewerRoles,
 } from '../security.js';
 import { ARCHIVED_MESSAGE, getCurrentCycleId } from '../services/cycles.js';
-import { saveFile, sendDocument, upload } from '../services/storage.js';
+import { receiveFile, sendDocument, upload } from '../services/storage.js';
 
 const STATUS_PENDING = 'قيد المراجعة';
 const STATUS_NO_REVIEW = 'لا يحتاج إلى مراجعة';
@@ -73,8 +73,8 @@ export function documentRoutes({ query, transaction, audit }: AppContext) {
       if (!exists.length) fail(400, 'العام غير موجود.');
       cycleId = requested;
     }
-    if (!req.file) fail(400, 'اختر ملفًا لإرفاقه.');
-    const filePath = await saveFile(req.file!);
+    const filePath = await receiveFile(req);
+    if (!filePath) fail(400, 'اختر ملفًا لإرفاقه.');
     const [doc] = await query(
       `INSERT INTO "Documents" ("OwnerUserId","DocTypeId","Title","EventDate","Status","QuarterId","FilePath","CycleId","CreatedAt")
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()) RETURNING "DocId" AS "docId"`,
@@ -109,7 +109,8 @@ export function documentRoutes({ query, transaction, audit }: AppContext) {
     // Type permissions follow the owner's role, not the editor's.
     const [owner] = await query('SELECT "RoleId" AS "roleId" FROM "Users" WHERE "UserId"=$1', [doc.OwnerUserId]);
     await assertTypeAllowed(owner.roleId, body.docTypeId);
-    const filePath = req.file ? await saveFile(req.file) : doc.FilePath;
+    const newFile = await receiveFile(req);
+    const filePath = newFile ?? doc.FilePath;
     await transaction(async client => {
       await client.query(
         'UPDATE "Documents" SET "Title"=$1,"EventDate"=$2,"DocTypeId"=$3,"QuarterId"=$4,"FilePath"=$5,"Status"=$6 WHERE "DocId"=$7',
@@ -131,7 +132,7 @@ export function documentRoutes({ query, transaction, audit }: AppContext) {
       targetType: 'document',
       targetId: docId,
       summary: `عدّل المستند «${body.title}»`,
-      details: { previousTitle: doc.Title, newFile: Boolean(req.file) },
+      details: { previousTitle: doc.Title, newFile: Boolean(newFile) },
     });
     res.json({ docId });
   });
